@@ -116,6 +116,9 @@ export const api = {
   setCompleted: (id: number, completed: boolean) =>
     request<{ item: Item }>('PATCH', `/api/items/${id}`, { completed }).then((r) => r.item),
 
+  setStarred: (id: number, starred: boolean) =>
+    request<{ item: Item }>('PATCH', `/api/items/${id}`, { starred }).then((r) => r.item),
+
   completeAll: (params: {
     type: FeedType;
     feedId?: number | null;

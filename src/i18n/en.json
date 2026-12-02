@@ -97,6 +97,18 @@
     "confirmDelete": "Are you sure you want to remove feed \"{title}\" and all its articles?",
     "syncButton": "Sync feeds"
   },
+  "favourites": {
+    "button": "Favourites",
+    "openButton": "Open favourites",
+    "add": "Add to favourites",
+    "remove": "Remove from favourites",
+    "searchPlaceholder": "Search favourites…",
+    "hint": "Starred items stay saved here and are never removed by auto-cleanup.",
+    "youtubeTitle": "Favourite Videos",
+    "rssTitle": "Favourite News",
+    "youtubeEmpty": "No favourite videos yet. Click the star icon on a video in your inbox to save it here.",
+    "rssEmpty": "No favourite news yet. Click the star icon on an article in your inbox to save it here."
+  },
   "twitch": {
     "searchPlaceholder": "Search streamers, titles, or games…",
     "onlyOnline": "Online only",

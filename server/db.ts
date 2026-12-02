@@ -40,6 +40,8 @@ CREATE TABLE IF NOT EXISTS items (
   is_short      INTEGER NOT NULL DEFAULT 0,
   is_completed  INTEGER NOT NULL DEFAULT 0,
   completed_at  INTEGER,
+  is_starred    INTEGER NOT NULL DEFAULT 0,
+  starred_at    INTEGER,
   created_at    INTEGER NOT NULL,
   UNIQUE (feed_id, external_id)
 );
@@ -63,10 +65,19 @@ CREATE INDEX IF NOT EXISTS idx_items_published ON items (published_at);
 `;
 
 function migrate(db: DatabaseSync): void {
-  const columns = db.prepare('PRAGMA table_info(feeds)').all() as { name?: string }[];
-  if (!columns.some((col) => col.name === 'category')) {
+  const feedColumns = db.prepare('PRAGMA table_info(feeds)').all() as { name?: string }[];
+  if (!feedColumns.some((col) => col.name === 'category')) {
     db.exec('ALTER TABLE feeds ADD COLUMN category TEXT;');
   }
+
+  const itemColumns = db.prepare('PRAGMA table_info(items)').all() as { name?: string }[];
+  if (!itemColumns.some((col) => col.name === 'is_starred')) {
+    db.exec('ALTER TABLE items ADD COLUMN is_starred INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!itemColumns.some((col) => col.name === 'starred_at')) {
+    db.exec('ALTER TABLE items ADD COLUMN starred_at INTEGER;');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_items_starred ON items (is_starred, starred_at);');
 }
 
 export function openDatabase(path: string): DatabaseSync {

@@ -253,6 +253,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       uncompleted: repo.listUncompleted(db, filter, inboxLimit),
       completed: completed.items,
       completedTotal: completed.total,
+      starred: repo.listStarred(db, filter.type),
       // Stats always cover the whole page type (all feeds), independent of the channel filter.
       stats: repo.getStats(db, { type: filter.type, hideShorts: filter.hideShorts }),
     };
@@ -261,10 +262,18 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   app.patch('/api/items/:id', async (request) => {
     const id = parseId((request.params as Record<string, unknown>).id);
     const body = (request.body ?? {}) as Record<string, unknown>;
-    if (typeof body.completed !== 'boolean') {
-      throw new AppError('bad_request', 400, 'Body must contain "completed": true|false.');
+    const hasCompleted = typeof body.completed === 'boolean';
+    const hasStarred = typeof body.starred === 'boolean';
+    if (!hasCompleted && !hasStarred) {
+      throw new AppError('bad_request', 400, 'Body must contain "completed" or "starred" boolean.');
     }
-    const item = repo.setItemCompleted(db, id, body.completed);
+    let item: repo.ItemDto | null = null;
+    if (hasStarred) {
+      item = repo.setItemStarred(db, id, body.starred as boolean, Date.now(), defaultPollInterval);
+    }
+    if (hasCompleted) {
+      item = repo.setItemCompleted(db, id, body.completed as boolean);
+    }
     if (!item) throw new AppError('item_not_found', 404, 'Item not found.');
     return { item };
   });

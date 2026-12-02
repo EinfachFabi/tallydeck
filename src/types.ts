@@ -32,7 +32,10 @@ export interface Item {
   publishedAt: number | null;
   isShort: boolean;
   isCompleted: boolean;
+  isArchived?: boolean;
   completedAt: number | null;
+  isStarred: boolean;
+  starredAt: number | null;
   createdAt: number;
 }
 
@@ -50,6 +53,7 @@ export interface ItemsResponse {
   uncompleted: Item[];
   completed: Item[];
   completedTotal: number;
+  starred: Item[];
   stats: Stats;
 }
 

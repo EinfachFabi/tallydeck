@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Check, CheckCheck, ExternalLink, Inbox, PartyPopper, RefreshCw, Rss, Undo2 } from 'lucide-react';
+import { Check, CheckCheck, ExternalLink, Inbox, PartyPopper, RefreshCw, Rss, Star, Undo2 } from 'lucide-react';
 import type { FeedType, Item } from '../types';
 import { useI18n } from '../i18n/I18nContext';
 import { useSettings, type ViewDensity } from '../context/SettingsContext';
@@ -13,7 +13,10 @@ interface SplitFeedTablesProps {
   completed: Item[];
   completedTotal: number;
   completedDays: number;
+  starredCount: number;
   onToggle: (item: Item, completed: boolean) => void;
+  onStar: (item: Item, starred: boolean) => void;
+  onOpenFavourites: () => void;
   onCompleteAll: () => void;
   onSync: () => void;
   syncing: boolean;
@@ -118,7 +121,7 @@ function ItemFeedAvatar({ item, type, done }: { item: Item; type: FeedType; done
   );
 }
 
-function ItemCell({
+export function ItemCell({
   item,
   type,
   done,
@@ -274,7 +277,10 @@ export function SplitFeedTables(props: SplitFeedTablesProps) {
     completed,
     completedTotal,
     completedDays,
+    starredCount,
     onToggle,
+    onStar,
+    onOpenFavourites,
     onCompleteAll,
     onSync,
     syncing,
@@ -300,7 +306,27 @@ export function SplitFeedTables(props: SplitFeedTablesProps) {
         count={String(uncompleted.length)}
         icon={<Inbox className="h-5 w-5 text-accent" />}
         action={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={onOpenFavourites}
+              title={t('favourites.openButton')}
+              aria-label={t('favourites.openButton')}
+              className={cn(
+                'flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors',
+                starredCount > 0
+                  ? 'border-yellow/50 bg-yellow/10 text-fg hover:border-yellow hover:bg-yellow/20'
+                  : 'border-line bg-elevated/60 text-fg hover:border-yellow hover:bg-yellow/15 hover:text-yellow',
+              )}
+            >
+              <Star className={cn('h-3.5 w-3.5 text-yellow', starredCount > 0 && 'fill-yellow')} />
+              <span>{t('favourites.button')}</span>
+              {starredCount > 0 && (
+                <span className="rounded-full bg-yellow/20 px-1.5 py-0.25 text-[11px] font-semibold leading-none tabular-nums text-yellow">
+                  {starredCount}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={onSync}
@@ -337,7 +363,7 @@ export function SplitFeedTables(props: SplitFeedTablesProps) {
                 <th className={cn(TH, 'w-14 text-center')} aria-label={t(`${type}.markDone`)} />
                 <th className={TH}>{t('common.item')}</th>
                 <th className={cn(TH, 'hidden w-28 sm:table-cell')}>{t('common.published')}</th>
-                <th className={cn(TH, 'w-13')} />
+                <th className={cn(TH, compact ? 'w-20' : 'w-24')} />
               </tr>
             </thead>
             <tbody>
@@ -366,19 +392,33 @@ export function SplitFeedTables(props: SplitFeedTablesProps) {
                   >
                     {formatRelative(item.publishedAt ?? item.createdAt, locale)}
                   </td>
-                  <td className={cn('pr-3 text-right', compact ? 'py-1.5' : 'py-2.5')}>
-                    <a
-                      href={item.url}
-                      {...EXTERNAL}
-                      title={t('common.open')}
-                      aria-label={t('common.open')}
-                      className={cn(
-                        'inline-flex items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-accent',
-                        compact ? 'h-7 w-7' : 'h-9 w-9',
-                      )}
-                    >
-                      <ExternalLink className={compact ? 'h-4 w-4' : 'h-5 w-5'} />
-                    </a>
+                  <td className={cn('pr-3 text-right align-middle', compact ? 'py-1.5' : 'py-2.5')}>
+                    <div className="inline-flex items-center justify-end gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onStar(item, true)}
+                        title={t('favourites.add')}
+                        aria-label={t('favourites.add')}
+                        className={cn(
+                          'inline-flex items-center justify-center rounded-lg text-muted transition-colors hover:bg-yellow/15 hover:text-yellow',
+                          compact ? 'h-7 w-7' : 'h-9 w-9',
+                        )}
+                      >
+                        <Star className={compact ? 'h-4 w-4' : 'h-5 w-5'} />
+                      </button>
+                      <a
+                        href={item.url}
+                        {...EXTERNAL}
+                        title={t('common.open')}
+                        aria-label={t('common.open')}
+                        className={cn(
+                          'inline-flex items-center justify-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-accent',
+                          compact ? 'h-7 w-7' : 'h-9 w-9',
+                        )}
+                      >
+                        <ExternalLink className={compact ? 'h-4 w-4' : 'h-5 w-5'} />
+                      </a>
+                    </div>
                   </td>
                 </tr>
               ))}

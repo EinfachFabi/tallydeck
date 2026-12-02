@@ -97,6 +97,18 @@
     "confirmDelete": "Möchtest du den Feed \"{title}\" inklusive aller Artikel wirklich entfernen?",
     "syncButton": "Feeds aktualisieren"
   },
+  "favourites": {
+    "button": "Favoriten",
+    "openButton": "Favoriten öffnen",
+    "add": "Zu Favoriten hinzufügen",
+    "remove": "Stern entfernen",
+    "searchPlaceholder": "Favoriten durchsuchen…",
+    "hint": "Mit Stern markierte Einträge bleiben dauerhaft gespeichert und sind vom Auto-Cleanup ausgenommen.",
+    "youtubeTitle": "Favorisierte Videos",
+    "rssTitle": "Favorisierte News",
+    "youtubeEmpty": "Noch keine favorisierten Videos. Klicke bei einem Video in der Inbox auf den Stern, um es hier zu speichern.",
+    "rssEmpty": "Noch keine favorisierten News. Klicke bei einem Artikel in der Inbox auf den Stern, um ihn hier zu speichern."
+  },
   "twitch": {
     "searchPlaceholder": "Streamer, Titel oder Spiel suchen…",
     "onlyOnline": "Nur Online",

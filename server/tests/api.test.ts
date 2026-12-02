@@ -1,7 +1,12 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { DatabaseSync as RawDatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { openDatabase, type DatabaseSync } from '../db.ts';
+import { readAppVersion } from '../config.ts';
 import { DAY_MS } from '../repository.ts';
 import { createFeedService } from '../feedService.ts';
 import { buildApp } from '../app.ts';
@@ -613,5 +618,191 @@ test('supports topic CRUD (colors, rename, merge, delete) and preserves topic co
     { name: 'Homelab', color: '#ff6b6b', youtubeCount: 1, rssCount: 1 },
     { name: 'Science', color: 14, youtubeCount: 0, rssCount: 0 },
   ]);
+});
+
+test('starring moves items out of inbox into favourites, protects them from auto-archive and complete-all, and handles unstarring by age', async () => {
+  await addYouTube();
+  const initial = await getItems('type=youtube');
+  assert.equal(initial.uncompleted.length, 3);
+  assert.equal(initial.starred.length, 0);
+
+  // Set deterministic timestamps: item0 = 1 day ago, item1 = 2 days ago, item2 = 40 days ago
+  const now = Date.now();
+  const [newest, middle, oldest] = initial.uncompleted;
+  db.prepare('UPDATE items SET published_at = ? WHERE id = ?').run(now - 1 * DAY_MS, newest.id);
+  db.prepare('UPDATE items SET published_at = ? WHERE id = ?').run(now - 2 * DAY_MS, middle.id);
+  db.prepare('UPDATE items SET published_at = ? WHERE id = ?').run(now - 40 * DAY_MS, oldest.id);
+
+  // Star middle (2 days old) and oldest (40 days old)
+  const starMiddle = await app.inject({ method: 'PATCH', url: `/api/items/${middle.id}`, payload: { starred: true } });
+  assert.equal(starMiddle.statusCode, 200);
+  assert.equal(starMiddle.json().item.isStarred, true);
+
+  const starOldest = await app.inject({ method: 'PATCH', url: `/api/items/${oldest.id}`, payload: { starred: true } });
+  assert.equal(starOldest.statusCode, 200);
+  assert.equal(starOldest.json().item.isStarred, true);
+
+  const afterStar = await getItems('type=youtube');
+  assert.equal(afterStar.uncompleted.length, 1);
+  assert.equal(afterStar.uncompleted[0].id, newest.id);
+  assert.equal(afterStar.starred.length, 2);
+  assert.equal(afterStar.stats.pendingCount, 1);
+
+  const feeds = (await app.inject({ method: 'GET', url: '/api/feeds?type=youtube' })).json().feeds;
+  assert.equal(feeds[0].unreadCount, 1);
+
+  // Enable 7-day auto-archive -> starred 40-day-old item must stay in favourites!
+  const settingsRes = await app.inject({
+    method: 'PATCH',
+    url: '/api/settings',
+    payload: { autoArchiveEnabled: true, autoArchiveDays: 7 },
+  });
+  assert.equal(settingsRes.statusCode, 200);
+  assert.equal(settingsRes.json().archived, 0);
+
+  const afterArchive = await getItems('type=youtube');
+  assert.equal(afterArchive.starred.length, 2, 'starred items are unaffected by 7-day auto-archive');
+
+  // complete-all only completes inbox items, not starred favourites
+  const completeAllRes = await app.inject({ method: 'POST', url: '/api/items/complete-all', payload: { type: 'youtube' } });
+  assert.equal(completeAllRes.json().updated, 1);
+  const afterCompleteAll = await getItems('type=youtube');
+  assert.equal(afterCompleteAll.uncompleted.length, 0);
+  assert.equal(afterCompleteAll.starred.length, 2);
+
+  // Move newest back to inbox so we can verify chronological order when middle returns
+  await app.inject({ method: 'PATCH', url: `/api/items/${newest.id}`, payload: { completed: false } });
+
+  // Unstar middle (2 days old < 7 days) -> returns to inbox right after newest
+  const unstarMiddle = await app.inject({
+    method: 'PATCH',
+    url: `/api/items/${middle.id}`,
+    payload: { starred: false },
+  });
+  assert.equal(unstarMiddle.statusCode, 200);
+  assert.equal(unstarMiddle.json().item.isStarred, false);
+  assert.equal(unstarMiddle.json().item.isArchived, false);
+
+  const afterUnstarMiddle = await getItems('type=youtube');
+  assert.deepEqual(
+    afterUnstarMiddle.uncompleted.map((i: { id: number }) => i.id),
+    [newest.id, middle.id],
+    'recent unstarred item returns to inbox in its original chronological position',
+  );
+  assert.equal(afterUnstarMiddle.starred.length, 1);
+
+  // Unstar oldest (40 days old > 7 days) -> disappears (archived), not in inbox, not in completed, not in stats
+  const unstarOldest = await app.inject({
+    method: 'PATCH',
+    url: `/api/items/${oldest.id}`,
+    payload: { starred: false },
+  });
+  assert.equal(unstarOldest.statusCode, 200);
+  assert.equal(unstarOldest.json().item.isStarred, false);
+  assert.equal(unstarOldest.json().item.isArchived, true);
+
+  const afterUnstarOldest = await getItems('type=youtube');
+  assert.equal(afterUnstarOldest.starred.length, 0);
+  assert.equal(afterUnstarOldest.uncompleted.length, 2);
+  assert.ok(afterUnstarOldest.uncompleted.every((i: { id: number }) => i.id !== oldest.id));
+  assert.equal(afterUnstarOldest.completed.length, 0);
+  assert.equal(afterUnstarOldest.stats.totalCompleted, 0);
+
+  // Re-syncing must not re-import the archived unstarred item
+  await app.inject({ method: 'POST', url: '/api/feeds/sync', payload: { type: 'youtube' } });
+  const afterSync = await getItems('type=youtube');
+  assert.equal(afterSync.uncompleted.length, 2);
+
+  // When autoArchiveEnabled is false, unstarring an old item returns it to inbox
+  await app.inject({ method: 'PATCH', url: '/api/settings', payload: { autoArchiveEnabled: false } });
+  await app.inject({ method: 'PATCH', url: `/api/items/${oldest.id}`, payload: { starred: true } });
+  const unstarWithoutAuto = await app.inject({
+    method: 'PATCH',
+    url: `/api/items/${oldest.id}`,
+    payload: { starred: false },
+  });
+  assert.equal(unstarWithoutAuto.json().item.isArchived, false);
+  const afterDisableAuto = await getItems('type=youtube');
+  assert.equal(afterDisableAuto.uncompleted.length, 3);
+
+  // Marking a starred item as completed removes the star and moves it into completed + stats
+  await app.inject({ method: 'PATCH', url: `/api/items/${newest.id}`, payload: { starred: true } });
+  const markStarredDone = await app.inject({
+    method: 'PATCH',
+    url: `/api/items/${newest.id}`,
+    payload: { completed: true },
+  });
+  assert.equal(markStarredDone.statusCode, 200);
+  assert.equal(markStarredDone.json().item.isStarred, false);
+  assert.equal(markStarredDone.json().item.isCompleted, true);
+  const afterMarkStarredDone = await getItems('type=youtube');
+  assert.equal(afterMarkStarredDone.starred.length, 0);
+  assert.equal(afterMarkStarredDone.completed.length, 1);
+  assert.equal(afterMarkStarredDone.completed[0].id, newest.id);
+  assert.equal(afterMarkStarredDone.stats.totalCompleted, 1);
+});
+
+test('full backup & restore preserves starred items even when autoArchiveEnabled is true', async () => {
+  await addYouTube();
+  const initial = await getItems('type=youtube');
+  const oldStarred = initial.uncompleted[0];
+  db.prepare('UPDATE items SET published_at = ? WHERE id = ?').run(Date.now() - 40 * DAY_MS, oldStarred.id);
+  await app.inject({ method: 'PATCH', url: `/api/items/${oldStarred.id}`, payload: { starred: true } });
+  await app.inject({
+    method: 'PATCH',
+    url: '/api/settings',
+    payload: { autoArchiveEnabled: true, autoArchiveDays: 7 },
+  });
+
+  const backup = (await app.inject({ method: 'GET', url: '/api/backup' })).json();
+  const freshDb = openDatabase(':memory:');
+  const freshApp = await buildApp({ db: freshDb, feedService: createFeedService(freshDb, fetchText) });
+  const restoreRes = await freshApp.inject({ method: 'POST', url: '/api/backup', payload: backup });
+  assert.equal(restoreRes.statusCode, 200);
+
+  const restored = (await freshApp.inject({ method: 'GET', url: '/api/items?type=youtube' })).json();
+  assert.equal(restored.starred.length, 1);
+  assert.equal(restored.starred[0].title, oldStarred.title);
+  assert.equal(restored.starred[0].isStarred, true);
+});
+
+test('migrates pre-0.6 SQLite database without is_starred/starred_at columns and reports version 0.6.0', () => {
+  assert.equal(readAppVersion(), '0.6.0');
+
+  const dir = mkdtempSync(join(tmpdir(), 'tallydeck-migrate-'));
+  const dbPath = join(dir, 'legacy.db');
+  try {
+    const legacy = new RawDatabaseSync(dbPath);
+    legacy.exec(`
+      CREATE TABLE feeds (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        type TEXT NOT NULL,
+        title TEXT NOT NULL,
+        feed_url TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        feed_id INTEGER NOT NULL,
+        external_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        url TEXT NOT NULL,
+        published_at INTEGER,
+        is_short INTEGER NOT NULL DEFAULT 0,
+        is_completed INTEGER NOT NULL DEFAULT 0,
+        completed_at INTEGER,
+        created_at INTEGER NOT NULL
+      );
+    `);
+    legacy.close();
+
+    const migrated = openDatabase(dbPath);
+    const cols = migrated.prepare('PRAGMA table_info(items)').all() as { name: string }[];
+    assert.ok(cols.some((c) => c.name === 'is_starred'));
+    assert.ok(cols.some((c) => c.name === 'starred_at'));
+    migrated.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 

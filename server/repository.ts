@@ -51,6 +51,8 @@ export interface ItemDto {
   isCompleted: boolean;
   isArchived?: boolean;
   completedAt: number | null;
+  isStarred: boolean;
+  starredAt: number | null;
   createdAt: number;
 }
 
@@ -131,7 +133,10 @@ function toItemDto(row: Row): ItemDto {
     publishedAt: num(row.published_at),
     isShort: Number(row.is_short) === 1,
     isCompleted: Number(row.is_completed) === 1,
+    isArchived: Number(row.is_completed) === 2,
     completedAt: num(row.completed_at),
+    isStarred: Number(row.is_starred) === 1,
+    starredAt: num(row.starred_at),
     createdAt: Number(row.created_at),
   };
 }
@@ -164,7 +169,7 @@ export function listFeeds(db: DatabaseSync, type: FeedType, hideShorts = false):
   const rows = db
     .prepare(
       `SELECT f.*,
-              COALESCE(SUM(CASE WHEN i.is_completed = 0 ${shortsFilter} THEN 1 ELSE 0 END), 0) AS unread_count,
+              COALESCE(SUM(CASE WHEN i.is_completed = 0 AND i.is_starred = 0 ${shortsFilter} THEN 1 ELSE 0 END), 0) AS unread_count,
               COUNT(i.id) AS total_count
          FROM feeds f
          LEFT JOIN items i ON i.feed_id = f.id
@@ -476,11 +481,22 @@ export function listUncompleted(db: DatabaseSync, filter: ItemFilter, limit = 10
   const rows = db
     .prepare(
       `${ITEM_SELECT}
-        WHERE ${where.sql} AND i.is_completed = 0
+        WHERE ${where.sql} AND i.is_completed = 0 AND i.is_starred = 0
         ORDER BY COALESCE(i.published_at, i.created_at) DESC, i.id DESC
         LIMIT ?`,
     )
     .all(...where.params, limit) as Row[];
+  return rows.map(toItemDto);
+}
+
+export function listStarred(db: DatabaseSync, type: FeedType): ItemDto[] {
+  const rows = db
+    .prepare(
+      `${ITEM_SELECT}
+        WHERE f.type = ? AND i.is_starred = 1
+        ORDER BY COALESCE(i.starred_at, i.published_at, i.created_at) DESC, i.id DESC`,
+    )
+    .all(type) as Row[];
   return rows.map(toItemDto);
 }
 
@@ -521,11 +537,39 @@ export function getItem(db: DatabaseSync, id: number): ItemDto | null {
 }
 
 export function setItemCompleted(db: DatabaseSync, id: number, completed: boolean, now = Date.now()): ItemDto | null {
-  db.prepare('UPDATE items SET is_completed = ?, completed_at = ? WHERE id = ?').run(
-    completed ? 1 : 0,
-    completed ? now : null,
-    id,
-  );
+  if (completed) {
+    db.prepare(
+      'UPDATE items SET is_completed = 1, completed_at = ?, is_starred = 0, starred_at = NULL WHERE id = ?',
+    ).run(now, id);
+  } else {
+    db.prepare('UPDATE items SET is_completed = 0, completed_at = NULL WHERE id = ?').run(id);
+  }
+  return getItem(db, id);
+}
+
+export function setItemStarred(
+  db: DatabaseSync,
+  id: number,
+  starred: boolean,
+  now = Date.now(),
+  defaultPollInterval = 15,
+): ItemDto | null {
+  const existing = getItem(db, id);
+  if (!existing) return null;
+  if (starred) {
+    db.prepare(
+      'UPDATE items SET is_starred = 1, starred_at = ?, is_completed = 0, completed_at = NULL WHERE id = ?',
+    ).run(now, id);
+  } else {
+    const settings = getServerSettings(db, defaultPollInterval);
+    const clampedDays = Math.min(Math.max(Math.round(settings.autoArchiveDays), 1), 365);
+    const cutoff = now - clampedDays * DAY_MS;
+    const itemTimestamp = existing.publishedAt ?? existing.createdAt;
+    const shouldArchive = settings.autoArchiveEnabled && itemTimestamp < cutoff;
+    db.prepare(
+      'UPDATE items SET is_starred = 0, starred_at = NULL, is_completed = ?, completed_at = NULL WHERE id = ?',
+    ).run(shouldArchive ? 2 : 0, id);
+  }
   return getItem(db, id);
 }
 
@@ -534,7 +578,7 @@ export function completeAll(db: DatabaseSync, filter: ItemFilter, now = Date.now
   const result = db
     .prepare(
       `UPDATE items SET is_completed = 1, completed_at = ?
-        WHERE is_completed = 0
+        WHERE is_completed = 0 AND is_starred = 0
           AND id IN (SELECT items.id FROM items JOIN feeds f ON f.id = items.feed_id WHERE ${where.sql})`,
     )
     .run(now, ...where.params);
@@ -550,7 +594,7 @@ export function getStats(db: DatabaseSync, filter: ItemFilter, now = Date.now(),
     .prepare(
       `SELECT
          COALESCE(SUM(CASE WHEN i.is_completed = 1 THEN 1 ELSE 0 END), 0) AS completed,
-         COALESCE(SUM(CASE WHEN i.is_completed = 0 THEN 1 ELSE 0 END), 0) AS pending,
+         COALESCE(SUM(CASE WHEN i.is_completed = 0 AND i.is_starred = 0 THEN 1 ELSE 0 END), 0) AS pending,
          MIN(CASE WHEN i.is_completed = 1 THEN i.completed_at END)         AS first_completed
        FROM items i JOIN feeds f ON f.id = i.feed_id
       WHERE ${where.sql}`,
@@ -785,6 +829,7 @@ export function archiveOldUncompleted(db: DatabaseSync, days: number, now = Date
           SET is_completed = 2,
               completed_at = NULL
         WHERE is_completed = 0
+          AND is_starred = 0
           AND COALESCE(published_at, created_at) < ?`,
     )
     .run(cutoff);
@@ -821,6 +866,8 @@ export interface BackupItemRecord {
   isCompleted: boolean;
   isArchived?: boolean;
   completedAt: number | null;
+  isStarred?: boolean;
+  starredAt?: number | null;
   createdAt: number;
 }
 
@@ -890,6 +937,8 @@ export function exportFullBackup(db: DatabaseSync, defaultPollInterval = 15, now
     isCompleted: Number(row.is_completed) === 1,
     isArchived: Number(row.is_completed) === 2,
     completedAt: num(row.completed_at),
+    isStarred: Number(row.is_starred) === 1,
+    starredAt: num(row.starred_at),
     createdAt: Number(row.created_at),
   }));
 
@@ -934,15 +983,29 @@ export function restoreFullBackup(
 
   const upsertItemStmt = db.prepare(
     `INSERT INTO items
-       (feed_id, external_id, title, url, thumbnail_url, author, summary, published_at, is_short, is_completed, completed_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       (feed_id, external_id, title, url, thumbnail_url, author, summary, published_at, is_short, is_completed, completed_at, is_starred, starred_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(feed_id, external_id) DO UPDATE SET
        is_completed = CASE
          WHEN items.is_completed = 1 OR excluded.is_completed = 1 THEN 1
+         WHEN items.is_starred = 1 OR excluded.is_starred = 1 THEN 0
          WHEN items.is_completed = 2 OR excluded.is_completed = 2 THEN 2
          ELSE 0
        END,
-       completed_at = COALESCE(items.completed_at, excluded.completed_at)`,
+       completed_at = CASE
+         WHEN items.is_completed = 1 OR excluded.is_completed = 1 THEN COALESCE(items.completed_at, excluded.completed_at)
+         ELSE NULL
+       END,
+       is_starred = CASE
+         WHEN items.is_completed = 1 OR excluded.is_completed = 1 THEN 0
+         WHEN items.is_starred = 1 OR excluded.is_starred = 1 THEN 1
+         ELSE 0
+       END,
+       starred_at = CASE
+         WHEN items.is_completed = 1 OR excluded.is_completed = 1 THEN NULL
+         WHEN items.is_starred = 1 OR excluded.is_starred = 1 THEN COALESCE(items.starred_at, excluded.starred_at)
+         ELSE NULL
+       END`,
   );
 
   let feedsRestored = 0;
@@ -996,6 +1059,7 @@ export function restoreFullBackup(
       }
       if (feedId === undefined) continue;
 
+      const isStarred = Boolean(item.isStarred) && !item.isCompleted && !item.isArchived;
       const completionState = item.isCompleted ? 1 : item.isArchived ? 2 : 0;
       upsertItemStmt.run(
         feedId,
@@ -1009,6 +1073,8 @@ export function restoreFullBackup(
         item.isShort ? 1 : 0,
         completionState,
         item.isCompleted ? (num(item.completedAt) ?? now) : null,
+        isStarred ? 1 : 0,
+        isStarred ? (num(item.starredAt) ?? now) : null,
         Number.isFinite(Number(item.createdAt)) ? Number(item.createdAt) : now,
       );
       itemsRestored += 1;

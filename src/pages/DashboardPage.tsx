@@ -10,6 +10,7 @@ import { useLocalStorage } from '../utils/useLocalStorage';
 import { StatsBar } from '../components/StatsBar';
 import { FilterBar } from '../components/FilterBar';
 import { SplitFeedTables } from '../components/SplitFeedTables';
+import { FavouritesModal } from '../components/FavouritesModal';
 
 const AUTO_REFRESH_MS = 60_000;
 const COMPLETED_PAGE = 100;
@@ -33,6 +34,7 @@ export function DashboardPage({ type, refreshKey, onManageFeeds }: DashboardPage
   const [completedLimit, setCompletedLimit] = useState(COMPLETED_PAGE);
   const [search, setSearch] = useState('');
   const [syncing, setSyncing] = useState(false);
+  const [favouritesOpen, setFavouritesOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestId = useRef(0);
 
@@ -96,11 +98,17 @@ export function DashboardPage({ type, refreshKey, onManageFeeds }: DashboardPage
       // Optimistic: move the row immediately between the two tables.
       setData((prev) => {
         if (!prev) return prev;
-        const moved = { ...item, isCompleted: completed, completedAt: completed ? Date.now() : null };
+        const moved = {
+          ...item,
+          isCompleted: completed,
+          completedAt: completed ? Date.now() : null,
+          ...(completed ? { isStarred: false, starredAt: null } : {}),
+        };
         return completed
           ? {
               ...prev,
               uncompleted: prev.uncompleted.filter((i) => i.id !== item.id),
+              starred: prev.starred.filter((i) => i.id !== item.id),
               completed: [moved, ...prev.completed],
               completedTotal: prev.completedTotal + 1,
             }
@@ -119,6 +127,33 @@ export function DashboardPage({ type, refreshKey, onManageFeeds }: DashboardPage
         setError(errorText(err, t));
       }
       void load(); // refresh stats + counters
+    },
+    [load, t],
+  );
+
+  const toggleStar = useCallback(
+    async (item: Item, starred: boolean) => {
+      setData((prev) => {
+        if (!prev) return prev;
+        if (starred) {
+          const moved = { ...item, isStarred: true, starredAt: Date.now() };
+          return {
+            ...prev,
+            uncompleted: prev.uncompleted.filter((i) => i.id !== item.id),
+            starred: [moved, ...prev.starred.filter((i) => i.id !== item.id)],
+          };
+        }
+        return {
+          ...prev,
+          starred: prev.starred.filter((i) => i.id !== item.id),
+        };
+      });
+      try {
+        await api.setStarred(item.id, starred);
+      } catch (err) {
+        setError(errorText(err, t));
+      }
+      void load(); // refresh inbox, favourites, feeds & stats
     },
     [load, t],
   );
@@ -214,12 +249,24 @@ export function DashboardPage({ type, refreshKey, onManageFeeds }: DashboardPage
         completed={filtered.completed}
         completedTotal={query ? filtered.completed.length : (data?.completedTotal ?? 0)}
         completedDays={completedDays}
+        starredCount={data?.starred.length ?? 0}
         onToggle={toggle}
+        onStar={toggleStar}
+        onOpenFavourites={() => setFavouritesOpen(true)}
         onCompleteAll={completeAll}
         onSync={() => void syncFeeds()}
         syncing={syncing}
         onLoadMore={() => setCompletedLimit((l) => l + COMPLETED_PAGE)}
         searching={Boolean(query)}
+      />
+
+      <FavouritesModal
+        open={favouritesOpen}
+        type={type}
+        items={data?.starred ?? []}
+        onMarkDone={(item) => void toggle(item, true)}
+        onUnstar={(item) => void toggleStar(item, false)}
+        onClose={() => setFavouritesOpen(false)}
       />
     </div>
   );

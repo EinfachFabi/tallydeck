@@ -1,8 +1,8 @@
 import type { ComponentType } from 'react';
-import { Rss } from 'lucide-react';
+import { Rss, Tv } from 'lucide-react';
 import { YouTubeIcon } from './components/YouTubeIcon';
 import { TwitchIcon } from './components/TwitchIcon';
-import { RssLogo, TwitchLogo, YouTubeLogo } from './components/BrandLogos';
+import { AnimeLogo, RssLogo, TwitchLogo, YouTubeLogo } from './components/BrandLogos';
 
 export interface NavItem {
   id: string;
@@ -49,5 +49,14 @@ export const NAV_ITEMS: NavItem[] = [
     brandLogo: TwitchLogo,
     externalUrl: 'https://www.twitch.tv',
     externalLabelKey: 'topbar.openTwitch',
+  },
+  {
+    id: 'anime',
+    path: '/anime',
+    labelKey: 'nav.anime',
+    icon: Tv,
+    brandLogo: AnimeLogo,
+    externalUrl: 'https://anilist.co',
+    externalLabelKey: 'topbar.openAnilist',
   },
 ];

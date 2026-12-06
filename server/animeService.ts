@@ -1,0 +1,759 @@
+import type { DatabaseSync } from './db.ts';
+import { AppError, errorMessage } from './errors.ts';
+import * as repo from './repository.ts';
+
+/**
+ * Anime data via the public AniList GraphQL API (https://docs.anilist.co).
+ * No API key needed. Responses are cached in memory and refreshed every
+ * 30–60 minutes so the frontend never hits AniList directly and we stay
+ * well below its rate limit.
+ */
+
+const ANILIST_ENDPOINT = 'https://graphql.anilist.co';
+const MYMEMORY_ENDPOINT = 'https://api.mymemory.translated.net/get';
+const REQUEST_TIMEOUT_MS = 15_000;
+const TRANSLATE_TIMEOUT_MS = 10_000;
+const MYMEMORY_MAX_BYTES = 450;
+const MAX_SYNOPSIS_CHARS = 8_000;
+const PER_PAGE = 50;
+/** Safety cap: a week of airings is usually 150–300 entries (3–6 pages). */
+const MAX_SCHEDULE_PAGES = 12;
+const UPCOMING_PAGES = 2;
+/** Max allowed schedule window (in seconds) per request. */
+const MAX_RANGE_SECONDS = 15 * 24 * 3600;
+
+export type AnimeScoreSource = 'self' | 'prequel' | 'source';
+
+export interface AnimeTitle {
+  romaji: string | null;
+  english: string | null;
+  native: string | null;
+}
+
+export interface AnimeLink {
+  site: string;
+  url: string;
+  language: string | null;
+}
+
+export interface AnimeTrailer {
+  url: string;
+  site: string;
+}
+
+export interface AnimeMediaDto {
+  id: number;
+  siteUrl: string;
+  title: AnimeTitle;
+  coverImage: string | null;
+  bannerImage: string | null;
+  coverColor: string | null;
+  format: string | null;
+  status: string | null;
+  source: string | null;
+  episodes: number | null;
+  duration: number | null;
+  season: string | null;
+  seasonYear: number | null;
+  startDate: { year: number | null; month: number | null; day: number | null };
+  /** 0–100 score (direct score if available, otherwise prequel or source material score). */
+  averageScore: number | null;
+  scoreSource: AnimeScoreSource | null;
+  countryOfOrigin: string | null;
+  popularity: number;
+  genres: string[];
+  studio: string | null;
+  description: string | null;
+  trailer: AnimeTrailer | null;
+  nextAiring: { episode: number; airingAt: number } | null;
+  streamingLinks: AnimeLink[];
+}
+
+export interface AnimeAiringDto {
+  id: number;
+  episode: number;
+  /** Unix timestamp in milliseconds (original broadcast time, usually JST). */
+  airingAt: number;
+  media: AnimeMediaDto;
+}
+
+export interface UpcomingAnimeDto extends AnimeMediaDto {
+  /** Exact first-episode broadcast time (ms) when AniList already knows it. */
+  firstAiringAt: number | null;
+}
+
+export interface AnimeScheduleResponse {
+  start: number;
+  end: number;
+  airings: AnimeAiringDto[];
+  fetchedAt: number;
+  pollIntervalMinutes: repo.AnimePollIntervalMinutes;
+}
+
+export interface AnimeUpcomingResponse {
+  anime: UpcomingAnimeDto[];
+  fetchedAt: number;
+  pollIntervalMinutes: repo.AnimePollIntervalMinutes;
+}
+
+export interface AnimeTranslationResponse {
+  mediaId: number;
+  lang: 'de' | 'en';
+  text: string;
+  translated: boolean;
+  cached: boolean;
+}
+
+export interface AnimeLogger {
+  info: (msg: string) => void;
+  warn: (msg: string) => void;
+}
+
+export interface AnimeServiceOptions {
+  db?: DatabaseSync;
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+  defaultPollIntervalMinutes?: number;
+  libreTranslateUrl?: string;
+  logger?: AnimeLogger;
+}
+
+const MEDIA_FIELDS = `
+  id siteUrl format status source episodes duration season seasonYear averageScore meanScore
+  countryOfOrigin popularity isAdult genres
+  description(asHtml: false)
+  title { romaji english native }
+  coverImage { large color }
+  bannerImage
+  startDate { year month day }
+  studios(isMain: true) { nodes { name } }
+  trailer { id site }
+  nextAiringEpisode { airingAt episode }
+  relations { edges { relationType node { type averageScore meanScore } } }
+  externalLinks { site url type language }
+`;
+
+const SCHEDULE_QUERY = `
+query ($page: Int, $start: Int, $end: Int) {
+  Page(page: $page, perPage: ${PER_PAGE}) {
+    pageInfo { hasNextPage }
+    airingSchedules(airingAt_greater: $start, airingAt_lesser: $end, sort: TIME) {
+      id episode airingAt
+      media { ${MEDIA_FIELDS} }
+    }
+  }
+}`;
+
+const UPCOMING_QUERY = `
+query ($page: Int) {
+  Page(page: $page, perPage: ${PER_PAGE}) {
+    pageInfo { hasNextPage }
+    media(type: ANIME, status: NOT_YET_RELEASED, isAdult: false, sort: [POPULARITY_DESC]) {
+      ${MEDIA_FIELDS}
+    }
+  }
+}`;
+
+interface RawRelationEdge {
+  relationType?: string | null;
+  node?: {
+    type?: string | null;
+    averageScore?: number | null;
+    meanScore?: number | null;
+  } | null;
+}
+
+interface RawMedia {
+  id: number;
+  siteUrl?: string | null;
+  format?: string | null;
+  status?: string | null;
+  source?: string | null;
+  episodes?: number | null;
+  duration?: number | null;
+  season?: string | null;
+  seasonYear?: number | null;
+  averageScore?: number | null;
+  meanScore?: number | null;
+  countryOfOrigin?: string | null;
+  popularity?: number | null;
+  isAdult?: boolean | null;
+  genres?: (string | null)[] | null;
+  description?: string | null;
+  title?: Partial<AnimeTitle> | null;
+  coverImage?: { large?: string | null; color?: string | null } | null;
+  bannerImage?: string | null;
+  startDate?: { year?: number | null; month?: number | null; day?: number | null } | null;
+  studios?: { nodes?: ({ name?: string | null } | null)[] | null } | null;
+  trailer?: { id?: string | null; site?: string | null } | null;
+  nextAiringEpisode?: { airingAt?: number | null; episode?: number | null } | null;
+  relations?: { edges?: (RawRelationEdge | null)[] | null } | null;
+  externalLinks?: ({ site?: string | null; url?: string | null; type?: string | null; language?: string | null } | null)[] | null;
+}
+
+interface RawAiring {
+  id: number;
+  episode: number;
+  airingAt: number;
+  media: RawMedia | null;
+}
+
+interface PageResponse<K extends string, T> {
+  data?: { Page?: { pageInfo?: { hasNextPage?: boolean }; [key: string]: unknown } & Record<K, T[]> };
+  errors?: { message?: string; status?: number }[];
+}
+
+const HTML_ENTITIES: Record<string, string> = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&apos;': "'",
+  '&nbsp;': ' ',
+};
+
+function decodeEntities(input: string): string {
+  return input
+    .replace(/&(amp|lt|gt|quot|#39|apos|nbsp);/gi, (m) => HTML_ENTITIES[m.toLowerCase()] ?? m)
+    .replace(/&#(\d+);/g, (_m, code) => {
+      const n = Number(code);
+      return Number.isFinite(n) && n > 0 ? String.fromCodePoint(n) : '';
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+      const n = Number.parseInt(hex, 16);
+      return Number.isFinite(n) && n > 0 ? String.fromCodePoint(n) : '';
+    });
+}
+
+/**
+ * Strips residual HTML / AniList markdown from synopsis strings and normalizes line breaks
+ * into clean plain-text paragraphs so the UI can safely render them without dangerouslySetInnerHTML.
+ */
+export function cleanAnimeDescription(raw: string | null | undefined): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const text = decodeEntities(
+    raw
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/p>/gi, '\n\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/~!.+?!~/gs, ''), // strip AniList spoiler blocks
+  )
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return text.length > 0 ? text : null;
+}
+
+/** Splits a paragraph into UTF-8 byte-safe segments (e.g. <= 450 bytes for MyMemory). */
+export function splitParagraphByBytes(paragraph: string, maxBytes = MYMEMORY_MAX_BYTES): string[] {
+  const trimmed = paragraph.trim();
+  if (!trimmed) return [];
+  if (Buffer.byteLength(trimmed, 'utf8') <= maxBytes) return [trimmed];
+
+  const out: string[] = [];
+
+  function pushWords(segment: string) {
+    let current = '';
+    for (const word of segment.split(/\s+/).filter(Boolean)) {
+      if (Buffer.byteLength(word, 'utf8') > maxBytes) {
+        if (current) {
+          out.push(current);
+          current = '';
+        }
+        let slice = '';
+        for (const ch of word) {
+          if (Buffer.byteLength(slice + ch, 'utf8') > maxBytes) {
+            out.push(slice);
+            slice = ch;
+          } else {
+            slice += ch;
+          }
+        }
+        if (slice) current = slice;
+        continue;
+      }
+      const next = current ? `${current} ${word}` : word;
+      if (Buffer.byteLength(next, 'utf8') <= maxBytes) {
+        current = next;
+      } else {
+        if (current) out.push(current);
+        current = word;
+      }
+    }
+    if (current) out.push(current);
+  }
+
+  let current = '';
+  for (const sentence of trimmed.split(/(?<=[.!?])\s+/).filter(Boolean)) {
+    if (Buffer.byteLength(sentence, 'utf8') > maxBytes) {
+      if (current) {
+        out.push(current);
+        current = '';
+      }
+      pushWords(sentence);
+      continue;
+    }
+    const candidate = current ? `${current} ${sentence}` : sentence;
+    if (Buffer.byteLength(candidate, 'utf8') <= maxBytes) {
+      current = candidate;
+    } else {
+      if (current) out.push(current);
+      current = sentence;
+    }
+  }
+  if (current) out.push(current);
+  return out;
+}
+
+function validScore(n: unknown): number | null {
+  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+}
+
+function resolveScore(raw: RawMedia): { averageScore: number | null; scoreSource: AnimeScoreSource | null } {
+  const direct = validScore(raw.averageScore) ?? validScore(raw.meanScore);
+  if (direct !== null) return { averageScore: direct, scoreSource: 'self' };
+
+  const edges = raw.relations?.edges ?? [];
+  let bestPrequel: number | null = null;
+  let bestSource: number | null = null;
+
+  for (const edge of edges) {
+    if (!edge?.node) continue;
+    const s = validScore(edge.node.averageScore) ?? validScore(edge.node.meanScore);
+    if (s === null) continue;
+    if ((edge.relationType === 'PREQUEL' || edge.relationType === 'PARENT') && edge.node.type === 'ANIME') {
+      if (bestPrequel === null || s > bestPrequel) bestPrequel = s;
+    } else if (edge.relationType === 'ADAPTATION') {
+      if (bestSource === null || s > bestSource) bestSource = s;
+    }
+  }
+
+  if (bestPrequel !== null) return { averageScore: bestPrequel, scoreSource: 'prequel' };
+  if (bestSource !== null) return { averageScore: bestSource, scoreSource: 'source' };
+  return { averageScore: null, scoreSource: null };
+}
+
+function mapTrailer(raw: RawMedia['trailer']): AnimeTrailer | null {
+  const id = raw?.id?.trim();
+  const site = raw?.site?.trim().toLowerCase();
+  if (!id || !site) return null;
+  if (site === 'youtube') {
+    return { site: 'YouTube', url: `https://www.youtube.com/watch?v=${encodeURIComponent(id)}` };
+  }
+  if (site === 'dailymotion') {
+    return { site: 'Dailymotion', url: `https://www.dailymotion.com/video/${encodeURIComponent(id)}` };
+  }
+  return null;
+}
+
+export function mapMedia(raw: RawMedia): AnimeMediaDto {
+  const next = raw.nextAiringEpisode;
+  const { averageScore, scoreSource } = resolveScore(raw);
+  return {
+    id: raw.id,
+    siteUrl: raw.siteUrl || `https://anilist.co/anime/${raw.id}`,
+    title: {
+      romaji: raw.title?.romaji ?? null,
+      english: raw.title?.english ?? null,
+      native: raw.title?.native ?? null,
+    },
+    coverImage: raw.coverImage?.large ?? null,
+    bannerImage: raw.bannerImage ?? null,
+    coverColor: raw.coverImage?.color ?? null,
+    format: raw.format ?? null,
+    status: raw.status ?? null,
+    source: raw.source ?? null,
+    episodes: raw.episodes ?? null,
+    duration: raw.duration ?? null,
+    season: raw.season ?? null,
+    seasonYear: raw.seasonYear ?? null,
+    startDate: {
+      year: raw.startDate?.year ?? null,
+      month: raw.startDate?.month ?? null,
+      day: raw.startDate?.day ?? null,
+    },
+    averageScore,
+    scoreSource,
+    countryOfOrigin: raw.countryOfOrigin ?? null,
+    popularity: raw.popularity ?? 0,
+    genres: (raw.genres ?? []).filter((g): g is string => typeof g === 'string'),
+    studio: raw.studios?.nodes?.find((n) => n?.name)?.name ?? null,
+    description: cleanAnimeDescription(raw.description),
+    trailer: mapTrailer(raw.trailer),
+    nextAiring:
+      next?.airingAt && typeof next.episode === 'number'
+        ? { episode: next.episode, airingAt: next.airingAt * 1000 }
+        : null,
+    streamingLinks: (raw.externalLinks ?? [])
+      .filter((l) => l?.type === 'STREAMING' && l.url && l.site)
+      .map((l) => ({ site: l!.site!, url: l!.url!, language: l!.language ?? null })),
+  };
+}
+
+function mapUpcoming(raw: RawMedia): UpcomingAnimeDto {
+  const base = mapMedia(raw);
+  const next = raw.nextAiringEpisode;
+  return {
+    ...base,
+    firstAiringAt: next?.airingAt && next.episode === 1 ? next.airingAt * 1000 : null,
+  };
+}
+
+interface ScheduleCacheEntry {
+  startSec: number;
+  endSec: number;
+  value: Omit<AnimeScheduleResponse, 'pollIntervalMinutes'>;
+  fetchedAt: number;
+}
+
+interface UpcomingCacheEntry {
+  value: Omit<AnimeUpcomingResponse, 'pollIntervalMinutes'>;
+  fetchedAt: number;
+}
+
+export function createAnimeService(options: AnimeServiceOptions = {}) {
+  const db = options.db;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const now = options.now ?? Date.now;
+  const logger = options.logger;
+  const libreTranslateUrl = options.libreTranslateUrl?.replace(/\/+$/, '');
+
+  let currentPollIntervalMinutes: repo.AnimePollIntervalMinutes = repo.normalizeAnimePollInterval(
+    options.defaultPollIntervalMinutes ?? 60,
+    60,
+  );
+
+  const scheduleCache = new Map<string, ScheduleCacheEntry>();
+  let lastScheduleKey: string | null = null;
+  let upcomingCache: UpcomingCacheEntry | null = null;
+  const memoryTranslationCache = new Map<string, { source: string; translated: string }>();
+  const inFlight = new Map<string, Promise<unknown>>();
+
+  let lastSyncedAt: number | null = null;
+  let syncingCount = 0;
+  let schedulerActive = false;
+  let schedulerTimer: ReturnType<typeof setInterval> | null = null;
+
+  function ttlMs(): number {
+    return currentPollIntervalMinutes * 60_000;
+  }
+
+  async function query<T>(gql: string, variables: Record<string, unknown>): Promise<T> {
+    let res: Response;
+    try {
+      res = await fetchImpl(ANILIST_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ query: gql, variables }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch (err) {
+      throw new AppError('anime_fetch_failed', 502, `Could not reach AniList: ${errorMessage(err)}`);
+    }
+    if (res.status === 429) {
+      const retry = res.headers.get('retry-after');
+      throw new AppError(
+        'anime_rate_limited',
+        503,
+        `AniList rate limit reached${retry ? `, retry in ${retry}s` : ''}.`,
+      );
+    }
+    const body = (await res.json().catch(() => null)) as (T & { errors?: { message?: string }[] }) | null;
+    if (!res.ok || !body || (body.errors && body.errors.length > 0)) {
+      const msg = body?.errors?.[0]?.message ?? `HTTP ${res.status}`;
+      throw new AppError('anime_fetch_failed', 502, `AniList request failed: ${msg}`);
+    }
+    return body;
+  }
+
+  /** Deduplicates concurrent identical requests (e.g. two tabs loading at once). */
+  function once<T>(key: string, fn: () => Promise<T>, trackSync = true): Promise<T> {
+    const existing = inFlight.get(key) as Promise<T> | undefined;
+    if (existing) return existing;
+    if (trackSync) syncingCount += 1;
+    const p = fn().finally(() => {
+      if (trackSync) syncingCount = Math.max(0, syncingCount - 1);
+      inFlight.delete(key);
+    });
+    inFlight.set(key, p);
+    return p;
+  }
+
+  async function fetchSchedule(start: number, end: number): Promise<Omit<AnimeScheduleResponse, 'pollIntervalMinutes'>> {
+    const airings: AnimeAiringDto[] = [];
+    for (let page = 1; page <= MAX_SCHEDULE_PAGES; page++) {
+      const body = await query<PageResponse<'airingSchedules', RawAiring>>(SCHEDULE_QUERY, { page, start, end });
+      const pageData = body.data?.Page;
+      for (const a of pageData?.airingSchedules ?? []) {
+        if (!a?.media || a.media.isAdult) continue;
+        airings.push({ id: a.id, episode: a.episode, airingAt: a.airingAt * 1000, media: mapMedia(a.media) });
+      }
+      if (!pageData?.pageInfo?.hasNextPage) break;
+    }
+    airings.sort((a, b) => a.airingAt - b.airingAt);
+    const fetchedAt = now();
+    lastSyncedAt = fetchedAt;
+    return { start: start * 1000, end: end * 1000, airings, fetchedAt };
+  }
+
+  async function fetchUpcoming(): Promise<Omit<AnimeUpcomingResponse, 'pollIntervalMinutes'>> {
+    const anime: UpcomingAnimeDto[] = [];
+    const seen = new Set<number>();
+    for (let page = 1; page <= UPCOMING_PAGES; page++) {
+      const body = await query<PageResponse<'media', RawMedia>>(UPCOMING_QUERY, { page });
+      const pageData = body.data?.Page;
+      for (const m of pageData?.media ?? []) {
+        if (!m || m.isAdult || seen.has(m.id)) continue;
+        seen.add(m.id);
+        anime.push(mapUpcoming(m));
+      }
+      if (!pageData?.pageInfo?.hasNextPage) break;
+    }
+    const fetchedAt = now();
+    lastSyncedAt = fetchedAt;
+    return { anime, fetchedAt };
+  }
+
+  function pruneScheduleCache(): void {
+    const cutoff = now() - ttlMs();
+    for (const [key, entry] of scheduleCache) {
+      if (entry.fetchedAt <= cutoff) scheduleCache.delete(key);
+    }
+  }
+
+  async function getSchedule(start: number, end: number, force = false): Promise<AnimeScheduleResponse> {
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start <= 0 || end <= start) {
+      throw new AppError('bad_request', 400, 'Parameters "start" and "end" must be Unix timestamps (seconds) with end > start.');
+    }
+    if (end - start > MAX_RANGE_SECONDS) {
+      throw new AppError('bad_request', 400, 'Schedule window must not exceed 15 days.');
+    }
+    const key = `${start}-${end}`;
+    lastScheduleKey = key;
+    pruneScheduleCache();
+    const cached = scheduleCache.get(key);
+    if (cached && !force && now() - cached.fetchedAt < ttlMs()) {
+      return { ...cached.value, pollIntervalMinutes: currentPollIntervalMinutes };
+    }
+    const value = await once(`schedule:${key}`, async () => {
+      const res = await fetchSchedule(start, end);
+      scheduleCache.set(key, { startSec: start, endSec: end, value: res, fetchedAt: res.fetchedAt });
+      return res;
+    });
+    return { ...value, pollIntervalMinutes: currentPollIntervalMinutes };
+  }
+
+  async function getUpcoming(force = false): Promise<AnimeUpcomingResponse> {
+    if (upcomingCache && !force && now() - upcomingCache.fetchedAt < ttlMs()) {
+      return { ...upcomingCache.value, pollIntervalMinutes: currentPollIntervalMinutes };
+    }
+    const value = await once('upcoming', async () => {
+      const res = await fetchUpcoming();
+      upcomingCache = { value: res, fetchedAt: res.fetchedAt };
+      return res;
+    });
+    return { ...value, pollIntervalMinutes: currentPollIntervalMinutes };
+  }
+
+  async function translateViaLibre(text: string, target: 'de'): Promise<string | null> {
+    if (!libreTranslateUrl) return null;
+    const endpoint = libreTranslateUrl.endsWith('/translate') ? libreTranslateUrl : `${libreTranslateUrl}/translate`;
+    const res = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ q: text, source: 'en', target, format: 'text' }),
+      signal: AbortSignal.timeout(TRANSLATE_TIMEOUT_MS),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as { translatedText?: unknown } | null;
+    const out = typeof data?.translatedText === 'string' ? data.translatedText.trim() : '';
+    return out || null;
+  }
+
+  async function translateChunkMyMemory(chunk: string, target: 'de'): Promise<string | null> {
+    const url = `${MYMEMORY_ENDPOINT}?q=${encodeURIComponent(chunk)}&langpair=${encodeURIComponent(`en|${target}`)}`;
+    const res = await fetchImpl(url, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(TRANSLATE_TIMEOUT_MS),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json().catch(() => null)) as {
+      responseStatus?: number | string;
+      quotaFinished?: boolean;
+      responseData?: { translatedText?: unknown };
+    } | null;
+    if (!body || body.quotaFinished || Number(body.responseStatus) !== 200) return null;
+    const raw = typeof body.responseData?.translatedText === 'string' ? body.responseData.translatedText : '';
+    const cleaned = decodeEntities(raw).trim();
+    if (!cleaned || /^MYMEMORY WARNING/i.test(cleaned) || /^QUERY LENGTH LIMIT/i.test(cleaned)) {
+      return null;
+    }
+    return cleaned;
+  }
+
+  async function performTranslation(sourceText: string, target: 'de'): Promise<string | null> {
+    try {
+      if (libreTranslateUrl) {
+        const libre = await translateViaLibre(sourceText, target);
+        if (libre) return libre;
+      }
+
+      const rawParagraphs = sourceText.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+      if (rawParagraphs.length === 0) return null;
+
+      // Translate trailing "(Source: Crunchyroll)" attribution directly without wasting API quota.
+      let attribution: string | null = null;
+      const last = rawParagraphs[rawParagraphs.length - 1];
+      const sourceMatch = /^\(Source:\s*([^)]+)\)$/i.exec(last);
+      if (sourceMatch) {
+        attribution = `(Quelle: ${sourceMatch[1].trim()})`;
+        rawParagraphs.pop();
+      } else if (/^\[Written by [^\]]+\]$/i.test(last)) {
+        attribution = last;
+        rawParagraphs.pop();
+      }
+
+      const translatedParagraphs: string[] = [];
+      for (const p of rawParagraphs) {
+        const chunks = splitParagraphByBytes(p, MYMEMORY_MAX_BYTES);
+        const translatedChunks: string[] = [];
+        for (const chunk of chunks) {
+          const piece = await translateChunkMyMemory(chunk, target);
+          if (!piece) return null;
+          translatedChunks.push(piece);
+        }
+        translatedParagraphs.push(translatedChunks.join(' '));
+      }
+
+      if (attribution) translatedParagraphs.push(attribution);
+      const joined = translatedParagraphs.join('\n\n').trim();
+      return joined || null;
+    } catch (err) {
+      logger?.warn(`Anime synopsis translation failed: ${errorMessage(err)}`);
+      return null;
+    }
+  }
+
+  function readCachedTranslation(mediaId: number, lang: string, sourceText: string): string | null {
+    if (db) {
+      return repo.getAnimeTranslation(db, mediaId, lang, sourceText);
+    }
+    const hit = memoryTranslationCache.get(`${mediaId}:${lang}`);
+    return hit && hit.source === sourceText ? hit.translated : null;
+  }
+
+  function writeCachedTranslation(mediaId: number, lang: string, sourceText: string, translatedText: string): void {
+    if (db) {
+      repo.saveAnimeTranslation(db, mediaId, lang, sourceText, translatedText, now());
+    } else {
+      memoryTranslationCache.set(`${mediaId}:${lang}`, { source: sourceText, translated: translatedText });
+    }
+  }
+
+  /**
+   * Translates an English AniList synopsis into the requested UI language ('de' or 'en'),
+   * persisting translations in SQLite so each anime is translated at most once.
+   */
+  async function translateDescription(
+    mediaId: number,
+    lang: 'de' | 'en',
+    rawText: string,
+  ): Promise<AnimeTranslationResponse> {
+    if (!Number.isInteger(mediaId) || mediaId <= 0) {
+      throw new AppError('bad_request', 400, 'Invalid mediaId.');
+    }
+    const cleaned = cleanAnimeDescription(rawText.slice(0, MAX_SYNOPSIS_CHARS)) ?? '';
+    if (!cleaned || lang === 'en') {
+      return { mediaId, lang, text: cleaned, translated: false, cached: true };
+    }
+
+    const cached = readCachedTranslation(mediaId, lang, cleaned);
+    if (cached) {
+      return { mediaId, lang, text: cached, translated: true, cached: true };
+    }
+
+    return once(
+      `translate:${mediaId}:${lang}`,
+      async () => {
+        const translatedText = await performTranslation(cleaned, lang);
+        if (!translatedText) {
+          return { mediaId, lang, text: cleaned, translated: false, cached: false };
+        }
+        writeCachedTranslation(mediaId, lang, cleaned, translatedText);
+        return { mediaId, lang, text: translatedText, translated: true, cached: false };
+      },
+      false,
+    );
+  }
+
+  /** Refreshes warm cache entries in the background (avoids hitting AniList when nobody uses the Anime tab). */
+  async function refreshWarmCaches(): Promise<void> {
+    try {
+      if (lastScheduleKey) {
+        const entry = scheduleCache.get(lastScheduleKey);
+        if (entry) {
+          await getSchedule(entry.startSec, entry.endSec, true);
+        }
+      }
+      if (upcomingCache) {
+        await getUpcoming(true);
+      }
+    } catch (err) {
+      logger?.warn(`Anime background sync failed: ${errorMessage(err)}`);
+    }
+  }
+
+  function applySchedulerTimer(): void {
+    if (schedulerTimer) {
+      clearInterval(schedulerTimer);
+      schedulerTimer = null;
+    }
+    if (!schedulerActive) return;
+    schedulerTimer = setInterval(() => {
+      void refreshWarmCaches();
+    }, ttlMs());
+    schedulerTimer.unref?.();
+  }
+
+  function setPollInterval(minutes: repo.AnimePollIntervalMinutes): void {
+    currentPollIntervalMinutes = repo.normalizeAnimePollInterval(minutes, 60);
+    applySchedulerTimer();
+    logger?.info(`Anime sync interval updated to every ${currentPollIntervalMinutes} minutes`);
+  }
+
+  function startScheduler(initialMinutes?: number): () => void {
+    schedulerActive = true;
+    if (initialMinutes !== undefined) {
+      currentPollIntervalMinutes = repo.normalizeAnimePollInterval(initialMinutes, 60);
+    }
+    applySchedulerTimer();
+    return () => {
+      schedulerActive = false;
+      if (schedulerTimer) {
+        clearInterval(schedulerTimer);
+        schedulerTimer = null;
+      }
+    };
+  }
+
+  function getSyncState() {
+    return {
+      animePollIntervalMinutes: currentPollIntervalMinutes,
+      lastAnimeSyncAt: lastSyncedAt,
+      animeSyncing: syncingCount > 0,
+    };
+  }
+
+  return {
+    getSchedule,
+    getUpcoming,
+    translateDescription,
+    setPollInterval,
+    startScheduler,
+    getSyncState,
+  };
+}
+
+export type AnimeService = ReturnType<typeof createAnimeService>;

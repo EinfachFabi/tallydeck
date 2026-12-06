@@ -1,4 +1,7 @@
 import type {
+  AnimeScheduleResponse,
+  AnimeTranslationResponse,
+  AnimeUpcomingResponse,
   Feed,
   FeedType,
   FullBackupPayload,
@@ -139,4 +142,14 @@ export const api = {
 
   importTwitchChannels: (content: string) =>
     request<TwitchImportResult>('POST', '/api/twitch/channels/import', { content }),
+
+  /** start/end are Unix timestamps in seconds. */
+  getAnimeSchedule: (start: number, end: number, force = false) =>
+    request<AnimeScheduleResponse>('GET', `/api/anime/schedule?${qs({ start, end, force: force || undefined })}`),
+
+  getAnimeUpcoming: (force = false) =>
+    request<AnimeUpcomingResponse>('GET', `/api/anime/upcoming?${qs({ force: force || undefined })}`),
+
+  translateAnimeSynopsis: (mediaId: number, lang: 'de' | 'en', text: string) =>
+    request<AnimeTranslationResponse>('POST', '/api/anime/translate', { mediaId, lang, text }),
 };

@@ -49,4 +49,7 @@ export const config = {
   twitchClientId: process.env.TWITCH_CLIENT_ID?.trim() || undefined,
   twitchClientSecret: process.env.TWITCH_CLIENT_SECRET?.trim() || undefined,
   twitchPollIntervalMinutes: Math.max(intFromEnv('TWITCH_POLL_INTERVAL_MINUTES', 15), 15),
+  animePollIntervalMinutes: intFromEnv('ANIME_POLL_INTERVAL_MINUTES', 60) === 30 ? 30 : 60,
+  /** Optional self-hosted LibreTranslate endpoint (e.g. http://libretranslate:5000); defaults to public MyMemory API. */
+  libreTranslateUrl: process.env.LIBRETRANSLATE_URL?.trim() || undefined,
 };

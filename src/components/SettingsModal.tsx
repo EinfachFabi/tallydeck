@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AnimePollIntervalMinutes,
   FeedType,
   FullBackupPayload,
   PollIntervalMinutes,
@@ -68,6 +69,7 @@ const INBOX_PRESETS = [25, 50, 100, 200, 500] as const;
 const DAYS_PRESETS = [1, 3, 7, 14, 30] as const;
 const POLL_OPTIONS: readonly PollIntervalMinutes[] = [0, 5, 15, 30, 60];
 const TWITCH_POLL_OPTIONS: readonly TwitchPollIntervalMinutes[] = [15, 30, 60, 120];
+const ANIME_POLL_OPTIONS: readonly AnimePollIntervalMinutes[] = [30, 60];
 const AUTO_ARCHIVE_PRESETS = [7, 14, 30, 60, 90] as const;
 
 export function SettingsModal({
@@ -99,6 +101,7 @@ export function SettingsModal({
   const [serverSettings, setServerSettings] = useState<ServerSettings>({
     pollIntervalMinutes: 15,
     twitchPollIntervalMinutes: 15,
+    animePollIntervalMinutes: 60,
     autoArchiveEnabled: false,
     autoArchiveDays: 30,
   });
@@ -680,6 +683,33 @@ export function SettingsModal({
                     className="w-48 shrink-0 rounded-xl border border-line bg-surface px-3.5 py-2 text-sm font-semibold text-fg focus:border-accent focus:outline-none"
                   >
                     {TWITCH_POLL_OPTIONS.map((minutes) => (
+                      <option key={minutes} value={minutes}>
+                        {t('settings.pollMinutes', { minutes })}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Anime Background Sync Interval Dropdown (30 or 60 min) */}
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-canvas/60 p-4">
+                  <div className="min-w-0 flex-1">
+                    <label htmlFor="settings-anime-poll-interval" className="block text-sm font-semibold">
+                      {t('settings.animePollIntervalLabel')}
+                    </label>
+                    <p className="text-xs text-muted">{t('settings.animePollIntervalHint')}</p>
+                  </div>
+                  <select
+                    id="settings-anime-poll-interval"
+                    value={serverSettings.animePollIntervalMinutes}
+                    disabled={savingServer}
+                    onChange={(e) =>
+                      void patchServerSettings({
+                        animePollIntervalMinutes: Number(e.target.value) as AnimePollIntervalMinutes,
+                      })
+                    }
+                    className="w-48 shrink-0 rounded-xl border border-line bg-surface px-3.5 py-2 text-sm font-semibold text-fg focus:border-accent focus:outline-none"
+                  >
+                    {ANIME_POLL_OPTIONS.map((minutes) => (
                       <option key={minutes} value={minutes}>
                         {t('settings.pollMinutes', { minutes })}
                       </option>

@@ -44,3 +44,21 @@ export function RssLogo({ className }: { className?: string }) {
     </svg>
   );
 }
+
+/** Full-color anime/TV logo for the anime calendar page. */
+export function AnimeLogo({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+      <defs>
+        <linearGradient id="tallydeck-anime-grad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#F472B6" />
+          <stop offset="1" stopColor="#7C3AED" />
+        </linearGradient>
+      </defs>
+      <rect x="1" y="4" width="22" height="16" rx="4" fill="url(#tallydeck-anime-grad)" />
+      <path d="M8 1.5 12 4l4-2.5" fill="none" stroke="#7C3AED" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      <path fill="#FFFFFF" d="M10 8.6v6.8l5.6-3.4L10 8.6Z" />
+      <path fill="#FFFFFF" d="m18.6 6.6.45 1.05 1.05.45-1.05.45-.45 1.05-.45-1.05-1.05-.45 1.05-.45.45-1.05Z" />
+    </svg>
+  );
+}

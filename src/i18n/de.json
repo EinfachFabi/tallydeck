@@ -19,13 +19,15 @@
     "syncing": "Aktualisiere…",
     "lastSync": "Zuletzt aktualisiert {time}",
     "neverSynced": "Noch nicht aktualisiert",
-    "syncDone": "{count} neu"
+    "syncDone": "{count} neu",
+    "anime": "Anime"
   },
   "topbar": {
     "language": "Sprache",
     "github": "TallyDeck auf GitHub öffnen",
     "openYoutube": "YouTube in neuem Tab öffnen",
-    "openTwitch": "Twitch in neuem Tab öffnen"
+    "openTwitch": "Twitch in neuem Tab öffnen",
+    "openAnilist": "AniList in neuem Tab öffnen"
   },
   "pages": {
     "youtube": {
@@ -39,6 +41,10 @@
     "twitch": {
       "title": "Twitch-Streams",
       "subtitle": "Wer deiner gespeicherten Kanäle gerade live ist"
+    },
+    "anime": {
+      "title": "Anime-Kalender",
+      "subtitle": "Neue Folgen dieser Woche und kommende Anime"
     }
   },
   "youtube": {
@@ -132,6 +138,129 @@
     "confirmDelete": "Möchtest du den Twitch-Kanal \"{name}\" wirklich entfernen?",
     "removeChannel": "Kanal entfernen"
   },
+  "anime": {
+    "tabsLabel": "Ansicht",
+    "tabEpisodes": "Neue Folgen",
+    "tabUpcoming": "Kommende Anime",
+    "searchPlaceholder": "Anime oder Studio suchen…",
+    "languageLabel": "Anime-Sprache",
+    "languages": {
+      "ja": "Japanisch (Original)",
+      "de": "Deutsch",
+      "en": "Englisch"
+    },
+    "timeZoneLabel": "Zeitzone",
+    "timeZoneHint": "Deine Zeitzone – alle Uhrzeiten werden darin angezeigt",
+    "refresh": "Aktualisieren",
+    "thisWeek": "Diese Woche",
+    "nextWeek": "Nächste Woche",
+    "lastWeek": "Letzte Woche",
+    "prevWeek": "Vorherige Woche",
+    "nextWeekAria": "Nächste Woche",
+    "viewCalendar": "Kalender",
+    "viewList": "Liste",
+    "sortLabel": "Sortierung",
+    "sortPopularity": "Am meisten erwartet",
+    "sortDate": "Nach Startdatum",
+    "japanOnly": "Nur japanische Anime",
+    "streamOnly": "Nur mit Stream auf {language}",
+    "broadcastHint": "Uhrzeiten = TV-Ausstrahlung in Japan, umgerechnet in deine Zeitzone. Simulcasts erscheinen oft kurz danach, Synchros später.",
+    "today": "Heute",
+    "premiere": "Neu",
+    "episode": "Folge {episode}",
+    "episodeOf": "Folge {episode} / {total}",
+    "episodesCount": "{count} Folgen",
+    "noEpisodes": "Keine Folgen in dieser Woche",
+    "noEpisodesDay": "Keine Folgen",
+    "noEpisodesHint": "Probiere eine andere Woche oder lockere die Filter.",
+    "noUpcoming": "Keine kommenden Anime gefunden",
+    "dateTba": "Termin noch offen",
+    "dataSource": "Daten von",
+    "seasons": {
+      "WINTER": "Winter",
+      "SPRING": "Frühling",
+      "SUMMER": "Sommer",
+      "FALL": "Herbst"
+    },
+    "formats": {
+      "TV": "TV-Serie",
+      "TV_SHORT": "TV (kurz)",
+      "MOVIE": "Film",
+      "SPECIAL": "Special",
+      "OVA": "OVA",
+      "ONA": "ONA",
+      "MUSIC": "Musik"
+    },
+    "localTimeHint": "Aktuelle Uhrzeit in deiner Zeitzone (Datumsformat: {format})",
+    "statuses": {
+      "RELEASING": "Läuft aktuell",
+      "NOT_YET_RELEASED": "Noch nicht erschienen",
+      "FINISHED": "Abgeschlossen",
+      "CANCELLED": "Abgebrochen",
+      "HIATUS": "Pausiert"
+    },
+    "sources": {
+      "ORIGINAL": "Originalwerk",
+      "MANGA": "Manga",
+      "LIGHT_NOVEL": "Light Novel",
+      "VISUAL_NOVEL": "Visual Novel",
+      "VIDEO_GAME": "Videospiel",
+      "NOVEL": "Roman",
+      "WEB_NOVEL": "Web-Novel",
+      "DOUJINSHI": "Doujinshi",
+      "GAME": "Spiel",
+      "COMIC": "Comic",
+      "MULTIMEDIA_PROJECT": "Multimedia-Projekt",
+      "OTHER": "Sonstiges"
+    },
+    "detail": {
+      "synopsis": "Handlung",
+      "noSynopsis": "Noch keine Beschreibung auf AniList hinterlegt.",
+      "format": "Format",
+      "status": "Status",
+      "episodes": "Folgen",
+      "duration": "Länge",
+      "minutesShort": "{minutes} Min.",
+      "studio": "Studio",
+      "source": "Vorlage",
+      "season": "Season",
+      "startDate": "Start",
+      "trailer": "Trailer",
+      "openAnilist": "Auf AniList öffnen",
+      "translating": "Übersetze…",
+      "autoTranslated": "Automatisch übersetzt · Original",
+      "showTranslation": "Deutsche Übersetzung anzeigen"
+    },
+    "sortTime": "Nach Uhrzeit",
+    "sortRating": "Beste Bewertung (★)",
+    "ratingFilterLabel": "Mindestbewertung",
+    "ratingAll": "Alle Bewertungen",
+    "ratingMinStars": "Ab {stars} ★",
+    "scoreSource": {
+      "prequel": "Vorgänger",
+      "source": "Vorlage"
+    },
+    "genres": {
+      "Action": "Action",
+      "Adventure": "Abenteuer",
+      "Comedy": "Komödie",
+      "Drama": "Drama",
+      "Ecchi": "Ecchi",
+      "Fantasy": "Fantasy",
+      "Horror": "Horror",
+      "Mahou Shoujo": "Magical Girl",
+      "Mecha": "Mecha",
+      "Music": "Musik",
+      "Mystery": "Mystery",
+      "Psychological": "Psychodrama",
+      "Romance": "Romantik",
+      "Sci-Fi": "Sci-Fi",
+      "Slice of Life": "Alltagsleben",
+      "Sports": "Sport",
+      "Supernatural": "Übernatürlich",
+      "Thriller": "Thriller"
+    }
+  },
   "settings": {
     "title": "Einstellungen",
     "tabs": {
@@ -174,6 +303,8 @@
     "pollMinutes": "Alle {minutes} Min.",
     "twitchPollIntervalLabel": "Twitch-Abfrage-Intervall",
     "twitchPollIntervalHint": "Wie oft TallyDeck den Live-Status deiner Twitch-Kanäle im Hintergrund prüft (mind. 15 Min.).",
+    "animePollIntervalLabel": "Anime-Sync-Intervall",
+    "animePollIntervalHint": "Wie oft TallyDeck den Anime-Kalender und kommende Anime bei AniList aktualisiert (30 oder 60 Min.).",
     "autoArchiveLabel": "Auto-Cleanup für alte ungelesene Einträge",
     "autoArchiveHint": "Sehr alte ungelesene Videos und Artikel (älter als X Tage) automatisch aus der Inbox archivieren. Neuere Einträge bleiben in der Inbox und archivierte Einträge zählen nicht zur Gesehen/Gelesen-Statistik.",
     "autoArchiveToggle": "Ungelesene Einträge automatisch archivieren, wenn älter als",
@@ -294,6 +425,8 @@
     "not_a_feed": "Unter dieser URL wurde kein RSS- oder Atom-Feed gefunden.",
     "fetch_failed": "Die URL konnte nicht geladen werden. Bitte prüfe den Link und versuche es erneut.",
     "network": "Der TallyDeck-Server ist nicht erreichbar.",
-    "unknown": "Etwas ist schiefgelaufen."
+    "unknown": "Etwas ist schiefgelaufen.",
+    "anime_fetch_failed": "AniList konnte gerade nicht abgefragt werden. Bitte versuche es später erneut.",
+    "anime_rate_limited": "AniList-Anfragelimit erreicht. Bitte warte kurz und versuche es dann erneut."
   }
 }

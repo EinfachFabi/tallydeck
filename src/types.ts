@@ -73,10 +73,12 @@ export interface OpmlImportResult {
 
 export type PollIntervalMinutes = 0 | 5 | 15 | 30 | 60;
 export type TwitchPollIntervalMinutes = 15 | 30 | 60 | 120;
+export type AnimePollIntervalMinutes = 30 | 60;
 
 export interface ServerSettings {
   pollIntervalMinutes: PollIntervalMinutes;
   twitchPollIntervalMinutes: TwitchPollIntervalMinutes;
+  animePollIntervalMinutes: AnimePollIntervalMinutes;
   autoArchiveEnabled: boolean;
   autoArchiveDays: number;
 }
@@ -136,6 +138,8 @@ export interface Health {
   syncing: boolean;
   lastTwitchSyncAt?: number | null;
   twitchSyncing?: boolean;
+  lastAnimeSyncAt?: number | null;
+  animeSyncing?: boolean;
 }
 
 /** Palette index (0..15), custom #rrggbb hex color, or null = automatic color. */
@@ -159,4 +163,86 @@ export interface VersionInfo {
   checkEnabled: boolean;
   checkedAt: number | null;
   error: string | null;
+}
+
+// ---------- Anime (AniList) ----------
+
+export interface AnimeTitle {
+  romaji: string | null;
+  english: string | null;
+  native: string | null;
+}
+
+export interface AnimeLink {
+  site: string;
+  url: string;
+  language: string | null;
+}
+
+export type AnimeScoreSource = 'self' | 'prequel' | 'source';
+
+export interface AnimeTrailer {
+  url: string;
+  site: string;
+}
+
+export interface AnimeMedia {
+  id: number;
+  siteUrl: string;
+  title: AnimeTitle;
+  coverImage: string | null;
+  bannerImage: string | null;
+  coverColor: string | null;
+  format: string | null;
+  status: string | null;
+  source: string | null;
+  episodes: number | null;
+  duration: number | null;
+  season: string | null;
+  seasonYear: number | null;
+  startDate: { year: number | null; month: number | null; day: number | null };
+  averageScore: number | null;
+  scoreSource?: AnimeScoreSource | null;
+  countryOfOrigin: string | null;
+  popularity: number;
+  genres: string[];
+  studio: string | null;
+  description: string | null;
+  trailer: AnimeTrailer | null;
+  nextAiring: { episode: number; airingAt: number } | null;
+  streamingLinks: AnimeLink[];
+}
+
+export interface AnimeAiring {
+  id: number;
+  episode: number;
+  /** Unix ms of the original broadcast. */
+  airingAt: number;
+  media: AnimeMedia;
+}
+
+export interface UpcomingAnime extends AnimeMedia {
+  firstAiringAt: number | null;
+}
+
+export interface AnimeScheduleResponse {
+  start: number;
+  end: number;
+  airings: AnimeAiring[];
+  fetchedAt: number;
+  pollIntervalMinutes: AnimePollIntervalMinutes;
+}
+
+export interface AnimeUpcomingResponse {
+  anime: UpcomingAnime[];
+  fetchedAt: number;
+  pollIntervalMinutes: AnimePollIntervalMinutes;
+}
+
+export interface AnimeTranslationResponse {
+  mediaId: number;
+  lang: 'de' | 'en';
+  text: string;
+  translated: boolean;
+  cached: boolean;
 }

@@ -6,6 +6,7 @@ import { TopBar } from './components/TopBar';
 import { SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { DashboardPage } from './pages/DashboardPage';
 import { TwitchPage } from './pages/TwitchPage';
+import { AnimePage } from './pages/AnimePage';
 import { TopicsProvider } from './context/TopicsContext';
 import { api } from './api';
 import { useLocalStorage } from './utils/useLocalStorage';
@@ -23,8 +24,10 @@ export default function App() {
   /** Incremented whenever data may have changed (manual, OPML import, or background sync) -> pages reload. */
   const [refreshKey, setRefreshKey] = useState(0);
   const [twitchRefreshKey, setTwitchRefreshKey] = useState(0);
+  const [animeRefreshKey, setAnimeRefreshKey] = useState(0);
   const knownSyncAt = useRef<number | null>(null);
   const knownTwitchSyncAt = useRef<number | null>(null);
+  const knownAnimeSyncAt = useRef<number | null>(null);
 
   // Watch the server's background poller: when it finishes a sync, refresh the visible data.
   const checkHealth = useCallback(async () => {
@@ -43,6 +46,15 @@ export default function App() {
         setTwitchRefreshKey((k) => k + 1);
       }
       knownTwitchSyncAt.current = health.lastTwitchSyncAt ?? 0;
+
+      if (
+        health.lastAnimeSyncAt &&
+        knownAnimeSyncAt.current !== null &&
+        health.lastAnimeSyncAt !== knownAnimeSyncAt.current
+      ) {
+        setAnimeRefreshKey((k) => k + 1);
+      }
+      knownAnimeSyncAt.current = health.lastAnimeSyncAt ?? 0;
     } catch {
       /* server temporarily unavailable */
     }
@@ -105,6 +117,7 @@ export default function App() {
                 }
               />
               <Route path="/twitch" element={<TwitchPage refreshKey={twitchRefreshKey} />} />
+              <Route path="/anime" element={<AnimePage refreshKey={animeRefreshKey} />} />
               <Route path="*" element={<Navigate to="/rss" replace />} />
             </Routes>
           </main>
@@ -119,6 +132,7 @@ export default function App() {
           onImported={() => {
             setRefreshKey((k) => k + 1);
             setTwitchRefreshKey((k) => k + 1);
+            setAnimeRefreshKey((k) => k + 1);
           }}
         />
       </div>

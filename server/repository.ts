@@ -641,9 +641,13 @@ export type PollIntervalMinutes = (typeof VALID_POLL_INTERVALS)[number];
 export const VALID_TWITCH_POLL_INTERVALS = [15, 30, 60, 120] as const;
 export type TwitchPollIntervalMinutes = (typeof VALID_TWITCH_POLL_INTERVALS)[number];
 
+export const VALID_ANIME_POLL_INTERVALS = [30, 60] as const;
+export type AnimePollIntervalMinutes = (typeof VALID_ANIME_POLL_INTERVALS)[number];
+
 export interface ServerSettingsDto {
   pollIntervalMinutes: PollIntervalMinutes;
   twitchPollIntervalMinutes: TwitchPollIntervalMinutes;
+  animePollIntervalMinutes: AnimePollIntervalMinutes;
   autoArchiveEnabled: boolean;
   autoArchiveDays: number;
 }
@@ -679,13 +683,26 @@ export function normalizeTwitchPollInterval(
   return fallback;
 }
 
+export function normalizeAnimePollInterval(
+  value: unknown,
+  fallback: AnimePollIntervalMinutes = 60,
+): AnimePollIntervalMinutes {
+  const n = Number(value);
+  if ((VALID_ANIME_POLL_INTERVALS as readonly number[]).includes(n)) {
+    return n as AnimePollIntervalMinutes;
+  }
+  return fallback;
+}
+
 export function getServerSettings(
   db: DatabaseSync,
   defaultPollInterval = 15,
   defaultTwitchPollInterval = 15,
+  defaultAnimePollInterval = 60,
 ): ServerSettingsDto {
   const rawPoll = getSettingValue(db, 'pollIntervalMinutes');
   const rawTwitchPoll = getSettingValue(db, 'twitchPollIntervalMinutes');
+  const rawAnimePoll = getSettingValue(db, 'animePollIntervalMinutes');
   const rawAutoEnabled = getSettingValue(db, 'autoArchiveEnabled');
   const rawAutoDays = getSettingValue(db, 'autoArchiveDays');
 
@@ -697,6 +714,10 @@ export function getServerSettings(
     rawTwitchPoll !== null
       ? normalizeTwitchPollInterval(rawTwitchPoll, normalizeTwitchPollInterval(defaultTwitchPollInterval, 15))
       : normalizeTwitchPollInterval(defaultTwitchPollInterval, 15);
+  const animePollIntervalMinutes =
+    rawAnimePoll !== null
+      ? normalizeAnimePollInterval(rawAnimePoll, normalizeAnimePollInterval(defaultAnimePollInterval, 60))
+      : normalizeAnimePollInterval(defaultAnimePollInterval, 60);
   const autoArchiveEnabled = rawAutoEnabled === 'true' || rawAutoEnabled === '1';
   const parsedDays = Number(rawAutoDays);
   const autoArchiveDays = Number.isFinite(parsedDays) && parsedDays >= 1 ? Math.min(Math.round(parsedDays), 365) : 30;
@@ -704,6 +725,7 @@ export function getServerSettings(
   return {
     pollIntervalMinutes,
     twitchPollIntervalMinutes,
+    animePollIntervalMinutes,
     autoArchiveEnabled,
     autoArchiveDays,
   };
@@ -714,8 +736,9 @@ export function updateServerSettings(
   patch: Partial<ServerSettingsDto>,
   defaultPollInterval = 15,
   defaultTwitchPollInterval = 15,
+  defaultAnimePollInterval = 60,
 ): ServerSettingsDto {
-  const current = getServerSettings(db, defaultPollInterval, defaultTwitchPollInterval);
+  const current = getServerSettings(db, defaultPollInterval, defaultTwitchPollInterval, defaultAnimePollInterval);
   const next: ServerSettingsDto = {
     pollIntervalMinutes:
       patch.pollIntervalMinutes !== undefined
@@ -725,6 +748,10 @@ export function updateServerSettings(
       patch.twitchPollIntervalMinutes !== undefined
         ? normalizeTwitchPollInterval(patch.twitchPollIntervalMinutes, current.twitchPollIntervalMinutes)
         : current.twitchPollIntervalMinutes,
+    animePollIntervalMinutes:
+      patch.animePollIntervalMinutes !== undefined
+        ? normalizeAnimePollInterval(patch.animePollIntervalMinutes, current.animePollIntervalMinutes)
+        : current.animePollIntervalMinutes,
     autoArchiveEnabled:
       typeof patch.autoArchiveEnabled === 'boolean' ? patch.autoArchiveEnabled : current.autoArchiveEnabled,
     autoArchiveDays:
@@ -735,6 +762,7 @@ export function updateServerSettings(
 
   setSettingValue(db, 'pollIntervalMinutes', String(next.pollIntervalMinutes));
   setSettingValue(db, 'twitchPollIntervalMinutes', String(next.twitchPollIntervalMinutes));
+  setSettingValue(db, 'animePollIntervalMinutes', String(next.animePollIntervalMinutes));
   setSettingValue(db, 'autoArchiveEnabled', next.autoArchiveEnabled ? 'true' : 'false');
   setSettingValue(db, 'autoArchiveDays', String(next.autoArchiveDays));
   return next;
@@ -1123,4 +1151,38 @@ export function restoreFullBackup(
     itemsRestored,
     serverSettings,
   };
+}
+
+// ---------- Anime Synopsis Translation Cache ----------
+
+export function getAnimeTranslation(
+  db: DatabaseSync,
+  mediaId: number,
+  lang: string,
+  sourceText: string,
+): string | null {
+  const row = db
+    .prepare('SELECT source_text, translated_text FROM anime_translations WHERE media_id = ? AND lang = ?')
+    .get(mediaId, lang) as Row | undefined;
+  if (!row) return null;
+  if (String(row.source_text) !== sourceText) return null;
+  return String(row.translated_text);
+}
+
+export function saveAnimeTranslation(
+  db: DatabaseSync,
+  mediaId: number,
+  lang: string,
+  sourceText: string,
+  translatedText: string,
+  now = Date.now(),
+): void {
+  db.prepare(
+    `INSERT INTO anime_translations (media_id, lang, source_text, translated_text, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(media_id, lang) DO UPDATE SET
+       source_text     = excluded.source_text,
+       translated_text = excluded.translated_text,
+       updated_at      = excluded.updated_at`,
+  ).run(mediaId, lang, sourceText, translatedText, now);
 }

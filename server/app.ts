@@ -11,14 +11,17 @@ import * as repo from './repository.ts';
 import { config } from './config.ts';
 import { createVersionService, type VersionService } from './versionService.ts';
 import { createTwitchService, type TwitchService } from './twitchService.ts';
+import { createAnimeService, type AnimeService } from './animeService.ts';
 
 export interface AppOptions {
   db: DatabaseSync;
   feedService: FeedService;
   twitchService?: TwitchService;
+  animeService?: AnimeService;
   staticDir?: string;
   pollIntervalMinutes?: number;
   twitchPollIntervalMinutes?: number;
+  animePollIntervalMinutes?: number;
   logger?: boolean;
   /** Update check service; defaults to a disabled checker (no outgoing requests, e.g. in tests). */
   versionService?: VersionService;
@@ -51,12 +54,26 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const { db, feedService } = options;
   const defaultPollInterval = options.pollIntervalMinutes ?? 15;
   const defaultTwitchPollInterval = options.twitchPollIntervalMinutes ?? 15;
+  const defaultAnimePollInterval = options.animePollIntervalMinutes ?? 60;
   const twitchService =
     options.twitchService ??
     createTwitchService(db, {
       clientId: config.twitchClientId,
       clientSecret: config.twitchClientSecret,
       defaultPollIntervalMinutes: defaultTwitchPollInterval,
+    });
+  const initialAnimeInterval = repo.getServerSettings(
+    db,
+    defaultPollInterval,
+    defaultTwitchPollInterval,
+    defaultAnimePollInterval,
+  ).animePollIntervalMinutes;
+  const animeService =
+    options.animeService ??
+    createAnimeService({
+      db,
+      defaultPollIntervalMinutes: initialAnimeInterval,
+      libreTranslateUrl: config.libreTranslateUrl,
     });
   const versionService =
     options.versionService ??
@@ -77,12 +94,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   app.get('/api/health', async () => {
     const syncState = feedService.getSyncState();
     const twitchState = twitchService.getSyncState();
+    const animeState = animeService.getSyncState();
     return {
       status: 'ok',
       version: versionService.current,
       ...syncState,
       lastTwitchSyncAt: twitchState.lastTwitchSyncAt,
       twitchSyncing: twitchState.twitchSyncing,
+      lastAnimeSyncAt: animeState.lastAnimeSyncAt,
+      animeSyncing: animeState.animeSyncing,
     };
   });
 
@@ -91,7 +111,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   app.post('/api/version/check', async () => versionService.refresh());
 
   app.get('/api/settings', async () => ({
-    settings: repo.getServerSettings(db, defaultPollInterval, defaultTwitchPollInterval),
+    settings: repo.getServerSettings(db, defaultPollInterval, defaultTwitchPollInterval, defaultAnimePollInterval),
   }));
 
   app.patch('/api/settings', async (request) => {
@@ -111,6 +131,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       }
       patch.twitchPollIntervalMinutes = n as repo.TwitchPollIntervalMinutes;
     }
+    if (body.animePollIntervalMinutes !== undefined) {
+      const n = Number(body.animePollIntervalMinutes);
+      if (!(repo.VALID_ANIME_POLL_INTERVALS as readonly number[]).includes(n)) {
+        throw new AppError('bad_request', 400, 'Invalid animePollIntervalMinutes. Allowed: 30, 60.');
+      }
+      patch.animePollIntervalMinutes = n as repo.AnimePollIntervalMinutes;
+    }
     if (body.autoArchiveEnabled !== undefined) {
       if (typeof body.autoArchiveEnabled !== 'boolean') {
         throw new AppError('bad_request', 400, 'autoArchiveEnabled must be a boolean.');
@@ -125,9 +152,16 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       patch.autoArchiveDays = Math.round(days);
     }
 
-    const settings = repo.updateServerSettings(db, patch, defaultPollInterval, defaultTwitchPollInterval);
+    const settings = repo.updateServerSettings(
+      db,
+      patch,
+      defaultPollInterval,
+      defaultTwitchPollInterval,
+      defaultAnimePollInterval,
+    );
     feedService.setPollInterval(settings.pollIntervalMinutes);
     twitchService.setPollInterval(settings.twitchPollIntervalMinutes);
+    animeService.setPollInterval(settings.animePollIntervalMinutes);
     const archived = settings.autoArchiveEnabled ? repo.archiveOldUncompleted(db, settings.autoArchiveDays) : 0;
     return { settings, archived };
   });
@@ -142,6 +176,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     const result = repo.restoreFullBackup(db, body as repo.FullBackupPayload, defaultPollInterval);
     feedService.setPollInterval(result.serverSettings.pollIntervalMinutes);
     twitchService.setPollInterval(result.serverSettings.twitchPollIntervalMinutes);
+    animeService.setPollInterval(result.serverSettings.animePollIntervalMinutes);
     return result;
   });
 
@@ -338,6 +373,29 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       throw new AppError('invalid_twitch_import', 400, 'Please provide a valid Twitch channels file.');
     }
     return twitchService.importChannels(body.content);
+  });
+
+  // ---------- Anime (AniList) ----------
+
+  app.get('/api/anime/schedule', async (request) => {
+    const query = (request.query ?? {}) as Record<string, unknown>;
+    return animeService.getSchedule(Number(query.start), Number(query.end), parseBool(query.force));
+  });
+
+  app.get('/api/anime/upcoming', async (request) => {
+    const query = (request.query ?? {}) as Record<string, unknown>;
+    return animeService.getUpcoming(parseBool(query.force));
+  });
+
+  app.post('/api/anime/translate', async (request) => {
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const mediaId = parseId(body.mediaId, 'mediaId');
+    const lang = body.lang === 'de' ? 'de' : body.lang === 'en' ? 'en' : null;
+    if (!lang) {
+      throw new AppError('bad_request', 400, 'Parameter "lang" must be "de" or "en".');
+    }
+    const text = typeof body.text === 'string' ? body.text : '';
+    return animeService.translateDescription(mediaId, lang, text);
   });
 
   app.all('/api/*', async () => {

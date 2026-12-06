@@ -59,6 +59,15 @@ CREATE TABLE IF NOT EXISTS twitch_channels (
   created_at   INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS anime_translations (
+  media_id        INTEGER NOT NULL,
+  lang            TEXT    NOT NULL,
+  source_text     TEXT    NOT NULL,
+  translated_text TEXT    NOT NULL,
+  updated_at      INTEGER NOT NULL,
+  PRIMARY KEY (media_id, lang)
+);
+
 CREATE INDEX IF NOT EXISTS idx_items_feed      ON items (feed_id);
 CREATE INDEX IF NOT EXISTS idx_items_completed ON items (is_completed, completed_at);
 CREATE INDEX IF NOT EXISTS idx_items_published ON items (published_at);

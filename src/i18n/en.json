@@ -19,13 +19,15 @@
     "syncing": "Syncing…",
     "lastSync": "Last sync {time}",
     "neverSynced": "Not synced yet",
-    "syncDone": "{count} new"
+    "syncDone": "{count} new",
+    "anime": "Anime"
   },
   "topbar": {
     "language": "Language",
     "github": "View TallyDeck on GitHub",
     "openYoutube": "Open YouTube in new tab",
-    "openTwitch": "Open Twitch in new tab"
+    "openTwitch": "Open Twitch in new tab",
+    "openAnilist": "Open AniList in a new tab"
   },
   "pages": {
     "youtube": {
@@ -39,6 +41,10 @@
     "twitch": {
       "title": "Twitch Streams",
       "subtitle": "See which of your saved channels are currently live"
+    },
+    "anime": {
+      "title": "Anime calendar",
+      "subtitle": "This week's new episodes and upcoming anime"
     }
   },
   "youtube": {
@@ -132,6 +138,129 @@
     "confirmDelete": "Are you sure you want to remove Twitch channel \"{name}\"?",
     "removeChannel": "Remove channel"
   },
+  "anime": {
+    "tabsLabel": "View",
+    "tabEpisodes": "New episodes",
+    "tabUpcoming": "Upcoming anime",
+    "searchPlaceholder": "Search anime or studio…",
+    "languageLabel": "Anime language",
+    "languages": {
+      "ja": "Japanese (original)",
+      "de": "German",
+      "en": "English"
+    },
+    "timeZoneLabel": "Time zone",
+    "timeZoneHint": "Your time zone – all times are shown in it",
+    "refresh": "Refresh",
+    "thisWeek": "This week",
+    "nextWeek": "Next week",
+    "lastWeek": "Last week",
+    "prevWeek": "Previous week",
+    "nextWeekAria": "Next week",
+    "viewCalendar": "Calendar",
+    "viewList": "List",
+    "sortLabel": "Sort",
+    "sortPopularity": "Most anticipated",
+    "sortDate": "By start date",
+    "japanOnly": "Japanese anime only",
+    "streamOnly": "Only with {language} stream",
+    "broadcastHint": "Times = Japanese TV broadcast, converted to your time zone. Simulcasts usually follow shortly, dubs later.",
+    "today": "Today",
+    "premiere": "New",
+    "episode": "Episode {episode}",
+    "episodeOf": "Episode {episode} / {total}",
+    "episodesCount": "{count} episodes",
+    "noEpisodes": "No episodes this week",
+    "noEpisodesDay": "No episodes",
+    "noEpisodesHint": "Try another week or relax the filters.",
+    "noUpcoming": "No upcoming anime found",
+    "dateTba": "Date TBA",
+    "dataSource": "Data from",
+    "seasons": {
+      "WINTER": "Winter",
+      "SPRING": "Spring",
+      "SUMMER": "Summer",
+      "FALL": "Fall"
+    },
+    "formats": {
+      "TV": "TV series",
+      "TV_SHORT": "TV short",
+      "MOVIE": "Movie",
+      "SPECIAL": "Special",
+      "OVA": "OVA",
+      "ONA": "ONA",
+      "MUSIC": "Music"
+    },
+    "localTimeHint": "Current time in your time zone (date format: {format})",
+    "statuses": {
+      "RELEASING": "Currently airing",
+      "NOT_YET_RELEASED": "Not yet released",
+      "FINISHED": "Finished",
+      "CANCELLED": "Cancelled",
+      "HIATUS": "On hiatus"
+    },
+    "sources": {
+      "ORIGINAL": "Original",
+      "MANGA": "Manga",
+      "LIGHT_NOVEL": "Light novel",
+      "VISUAL_NOVEL": "Visual novel",
+      "VIDEO_GAME": "Video game",
+      "NOVEL": "Novel",
+      "WEB_NOVEL": "Web novel",
+      "DOUJINSHI": "Doujinshi",
+      "GAME": "Game",
+      "COMIC": "Comic",
+      "MULTIMEDIA_PROJECT": "Multimedia project",
+      "OTHER": "Other"
+    },
+    "detail": {
+      "synopsis": "Synopsis",
+      "noSynopsis": "No synopsis available on AniList yet.",
+      "format": "Format",
+      "status": "Status",
+      "episodes": "Episodes",
+      "duration": "Duration",
+      "minutesShort": "{minutes} min",
+      "studio": "Studio",
+      "source": "Source",
+      "season": "Season",
+      "startDate": "Start",
+      "trailer": "Trailer",
+      "openAnilist": "Open on AniList",
+      "translating": "Translating…",
+      "autoTranslated": "Auto-translated · Original",
+      "showTranslation": "Show translation"
+    },
+    "sortTime": "By time",
+    "sortRating": "Highest rated (★)",
+    "ratingFilterLabel": "Minimum rating",
+    "ratingAll": "All ratings",
+    "ratingMinStars": "{stars}+ ★",
+    "scoreSource": {
+      "prequel": "Prequel",
+      "source": "Source"
+    },
+    "genres": {
+      "Action": "Action",
+      "Adventure": "Adventure",
+      "Comedy": "Comedy",
+      "Drama": "Drama",
+      "Ecchi": "Ecchi",
+      "Fantasy": "Fantasy",
+      "Horror": "Horror",
+      "Mahou Shoujo": "Mahou Shoujo",
+      "Mecha": "Mecha",
+      "Music": "Music",
+      "Mystery": "Mystery",
+      "Psychological": "Psychological",
+      "Romance": "Romance",
+      "Sci-Fi": "Sci-Fi",
+      "Slice of Life": "Slice of Life",
+      "Sports": "Sports",
+      "Supernatural": "Supernatural",
+      "Thriller": "Thriller"
+    }
+  },
   "settings": {
     "title": "Settings",
     "tabs": {
@@ -174,6 +303,8 @@
     "pollMinutes": "Every {minutes} min",
     "twitchPollIntervalLabel": "Twitch polling interval",
     "twitchPollIntervalHint": "How often TallyDeck checks the live status of your Twitch channels in the background (min. 15 min).",
+    "animePollIntervalLabel": "Anime sync interval",
+    "animePollIntervalHint": "How often TallyDeck refreshes the anime schedule and upcoming list from AniList (30 or 60 min).",
     "autoArchiveLabel": "Auto-cleanup old unread items",
     "autoArchiveHint": "Automatically archive unread items older than X days so your inbox stays clean (newer items stay in your inbox; archived items do not count toward watched/read stats).",
     "autoArchiveToggle": "Automatically archive unread items older than",
@@ -294,6 +425,8 @@
     "not_a_feed": "No RSS or Atom feed found at this URL.",
     "fetch_failed": "The URL could not be loaded. Please check the link and try again.",
     "network": "Cannot reach the TallyDeck server.",
-    "unknown": "Something went wrong."
+    "unknown": "Something went wrong.",
+    "anime_fetch_failed": "Could not reach AniList right now. Please try again later.",
+    "anime_rate_limited": "AniList rate limit reached. Please wait a moment and try again."
   }
 }

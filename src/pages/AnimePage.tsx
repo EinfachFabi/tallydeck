@@ -372,9 +372,6 @@ function EpisodeCard({ airing, lang, timeFmt, now, isNext, locale, compact, onSe
         <div className="flex items-center gap-1.5 text-[11px] font-semibold tabular-nums">
           <Clock className={cn('h-3 w-3 shrink-0', isNext ? 'text-accent' : 'text-muted')} />
           <span className={isNext ? 'text-accent' : 'text-fg/80'}>{timeFmt.format(airing.airingAt)}</span>
-          {isNext && (
-            <span className="truncate font-medium text-accent">· {formatRelative(airing.airingAt, locale, now)}</span>
-          )}
           {airing.episode === 1 && (
             <span className="rounded bg-success/15 px-1 text-[10px] font-bold uppercase text-success">
               {t('anime.premiere')}
@@ -408,17 +405,14 @@ function UpcomingCard({
   tz,
   locale,
   dateLocale,
-  now,
   onSelect,
 }: {
   anime: UpcomingAnime;
   lang: AnimeLanguage;
   tz: string;
-  /** UI locale (relative texts like "in 3 days"). */
   locale: string;
   /** Locale for dates/times, derived from anime language + time zone. */
   dateLocale: string;
-  now: number;
   onSelect: (selected: SelectedAnime) => void;
 }) {
   const { t } = useI18n();
@@ -462,9 +456,6 @@ function UpcomingCard({
           <CalendarDays className="h-3.5 w-3.5 shrink-0 text-accent" />
           <span className="truncate">{dateLabel}</span>
         </div>
-        {anime.firstAiringAt && (
-          <div className="text-[11px] text-accent">{formatRelative(anime.firstAiringAt, locale, now)}</div>
-        )}
         {meta.length > 0 && <div className="mt-1 truncate text-[11px] text-muted">{meta.join(' · ')}</div>}
         {translatedGenres.length > 0 && (
           <div className="mt-1 truncate text-[11px] text-muted/80">{translatedGenres.join(', ')}</div>
@@ -485,7 +476,6 @@ function AnimeDetailModal({
   tz,
   locale,
   dateLocale,
-  now,
   onClose,
 }: {
   selected: SelectedAnime;
@@ -493,7 +483,6 @@ function AnimeDetailModal({
   tz: string;
   locale: string;
   dateLocale: string;
-  now: number;
   onClose: () => void;
 }) {
   const { t, language: uiLanguage } = useI18n();
@@ -687,18 +676,15 @@ function AnimeDetailModal({
 
             {/* Airing callout */}
             {airingInfo && (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent/40 bg-accent/10 px-3.5 py-2.5 text-xs">
-                <div className="flex items-center gap-2 font-semibold text-fg">
-                  <Clock className="h-4 w-4 shrink-0 text-accent" />
-                  <span>
-                    {media.episodes
-                      ? t('anime.episodeOf', { episode: airingInfo.episode, total: media.episodes })
-                      : t('anime.episode', { episode: airingInfo.episode })}
-                  </span>
-                  <span className="text-muted">·</span>
-                  <span className="tabular-nums">{airingFormatter.format(airingInfo.airingAt)}</span>
-                </div>
-                <span className="font-semibold text-accent">{formatRelative(airingInfo.airingAt, locale, now)}</span>
+              <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-accent/40 bg-accent/10 px-3.5 py-2.5 text-xs font-semibold text-fg">
+                <Clock className="h-4 w-4 shrink-0 text-accent" />
+                <span>
+                  {media.episodes
+                    ? t('anime.episodeOf', { episode: airingInfo.episode, total: media.episodes })
+                    : t('anime.episode', { episode: airingInfo.episode })}
+                </span>
+                <span className="text-muted">·</span>
+                <span className="tabular-nums">{airingFormatter.format(airingInfo.airingAt)}</span>
               </div>
             )}
 
@@ -1298,7 +1284,6 @@ export function AnimePage({ refreshKey = 0 }: AnimePageProps) {
                 tz={tz}
                 locale={locale}
                 dateLocale={dateLocale}
-                now={now}
                 onSelect={setSelected}
               />
             ))}
@@ -1319,7 +1304,6 @@ export function AnimePage({ refreshKey = 0 }: AnimePageProps) {
             tz={tz}
             locale={locale}
             dateLocale={dateLocale}
-            now={now}
             onClose={() => setSelected(null)}
           />
         )}

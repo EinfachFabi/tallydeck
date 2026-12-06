@@ -766,8 +766,8 @@ test('full backup & restore preserves starred items even when autoArchiveEnabled
   assert.equal(restored.starred[0].isStarred, true);
 });
 
-test('migrates pre-0.6 SQLite database without is_starred/starred_at columns and reports version 0.6.0', () => {
-  assert.equal(readAppVersion(), '0.6.0');
+test('migrates pre-0.6 SQLite database without is_starred/starred_at columns and reports version 0.7.0', () => {
+  assert.equal(readAppVersion(), '0.7.0');
 
   const dir = mkdtempSync(join(tmpdir(), 'tallydeck-migrate-'));
   const dbPath = join(dir, 'legacy.db');

@@ -3,8 +3,11 @@
 </h1>
 
 <p align="center">
-  <strong>Your feeds, tallied.</strong> A self-hosted inbox-zero dashboard for <strong>RSS/Atom news feeds</strong>, <strong>YouTube channels</strong>, and <strong>Twitch streams</strong>,<br />
-  built with a warm Monokai dark theme and full <strong>Docker / Docker Compose</strong> support on port <code>5555</code>.
+  <strong>Your feeds, tallied.</strong>
+</p>
+
+<p align="center">
+  A self-hosted inbox-zero dashboard for <strong>RSS/Atom news feeds</strong>, <strong>YouTube channels</strong>, <strong>Twitch streams</strong>, and <strong>new anime releases</strong> — featuring a warm Monokai dark theme and full <strong>Docker</strong> support on port <code>5555</code>.
 </p>
 
 <p align="center">
@@ -18,11 +21,12 @@
 - **Two-Table Inbox-Zero Workflow:** Unread videos and news on the left, recently watched/read items on the right with one-click **Undo**, while keeping lifetime stats and duplicate protection in SQLite.
 - **YouTube Without API Key & RSS Auto-Discovery:** Paste any YouTube channel link (`@handle`, `/channel/UC…`, or video URL) or website/feed URL – TallyDeck resolves the feed automatically and includes a **Hide Shorts** toggle.
 - **Twitch Live Streams Tab (Zero Setup):** Track your favorite Twitch streamers as responsive 16:9 tiles showing live thumbnails, viewer counts, current game/category, and stream uptime – no API key or Twitch account required. Includes search, an **Online only / All channels** toggle, and configurable polling (minimum 15 min).
+- **Anime Overview & Release Schedule (Zero Setup):** Browse new anime episodes in a weekly calendar or list view alongside an **Upcoming Anime** overview – powered by the public AniList API with no API key required. Includes automatic timezone conversion, rating, genre, language & stream filters, detail views with trailers and auto-translated synopses, and configurable polling (30 or 60 min).
 - **Topics & Tag Grouping:** Organize YouTube channels and RSS feeds by color-coded topics (e.g. *Tech*, *Gaming*, *Homelab*, *News*) with instant topic filters.
 - **Statistics & Weekly Trend:** Tracks total watched/read, weekly progress vs. last week, weekly average, unread count, and an 8-week bar chart.
 - **Customizable Settings Menu:**
   - **Themes & Layout:** Dark/Light mode, 5 color themes (*Monokai*, *Dracula*, *Nord*, *Catppuccin*, *Gruvbox*), and *Comfortable* or *Compact* table view.
-  - **Sync & Inbox Control:** Configurable background sync intervals (feeds & Twitch), inbox display limits, history retention days, and optional auto-cleanup for old unread items.
+  - **Sync & Inbox Control:** Configurable background sync intervals (feeds, Twitch & Anime), inbox display limits, history retention days, and optional auto-cleanup for old unread items.
   - **Backups, OPML & Twitch Import/Export:** Full database JSON backup & restore, separate OPML 2.0 import/export for YouTube and RSS, plus JSON/text import & export for Twitch channels.
 - **Multilingual UI:** English (default) and German included.
 
@@ -89,8 +93,10 @@ Then open **<http://localhost:5555>**.
 | `PORT`                         | `5555`                   | HTTP server port                                          |
 | `DB_PATH`                      | `/app/data/tallydeck.db` | Path to the SQLite database file                          |
 | `TWITCH_POLL_INTERVAL_MINUTES` | `15`                     | Default Twitch polling interval in minutes (minimum `15`) |
+| `ANIME_POLL_INTERVAL_MINUTES`  | `60`                     | Default Anime sync interval in minutes (`30` or `60`)     |
+| `LIBRETRANSLATE_URL`           | *(public MyMemory API)*  | Optional self-hosted LibreTranslate URL for anime synopses |
 
-> **Tip:** Both background sync intervals (Feeds: *Off / 5 / 15 / 30 / 60 min*, Twitch: *15 / 30 / 60 / 120 min*) and full database backups can be configured directly in the **Settings** menu inside the web UI.
+> **Tip:** Background sync intervals (Feeds: *Off / 5 / 15 / 30 / 60 min*, Twitch: *15 / 30 / 60 / 120 min*, Anime: *30 / 60 min*) and full database backups can be configured directly in the **Settings** menu inside the web UI.
 
 ### Database Backup
 
@@ -116,11 +122,11 @@ npm start          # Start the production server on http://localhost:5555
 
 ```text
 .github/workflows/ GitHub Actions workflow (tests + multi-arch GHCR Docker publish)
-server/            Fastify API, SQLite repository, RSS/Atom parser, YouTube resolver, Twitch service, schedulers
+server/            Fastify API, SQLite repository, RSS/Atom parser, YouTube resolver, Twitch & Anime services, schedulers
   tests/           node:test unit + API tests with fixtures
 src/               React + Vite + Tailwind CSS frontend (Monokai theme)
   components/      Sidebar, TopBar, StatsBar, FilterBar, SplitFeedTables, SettingsModal
-  pages/           DashboardPage (News & YouTube), TwitchPage
+  pages/           DashboardPage (News & YouTube), TwitchPage, AnimePage
   i18n/            en.json, de.json, I18nContext
   utils/           Formatting helpers, localStorage hook, Monokai topic color palette
   navigation.ts    Sidebar navigation entries – extend here to add new pages
@@ -151,3 +157,6 @@ src/               React + Vite + Tailwind CSS frontend (Monokai theme)
 | `POST`   | `/api/twitch/sync`                                | Trigger immediate Twitch live status refresh               |
 | `GET`    | `/api/twitch/channels/export`                     | Export saved Twitch channels as JSON                       |
 | `POST`   | `/api/twitch/channels/import`                     | `{ content }` – import Twitch channels from JSON or text   |
+| `GET`    | `/api/anime/schedule?start=&end=&force=`          | Weekly airing schedule of new anime episodes (AniList)     |
+| `GET`    | `/api/anime/upcoming?force=`                      | Upcoming anime releases (AniList)                          |
+| `POST`   | `/api/anime/translate`                            | `{ mediaId, lang, text }` – translate anime synopsis       |

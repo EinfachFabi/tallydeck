@@ -364,7 +364,13 @@
       "dockerUpdateHint": "Container werden nicht automatisch aktualisiert. Lade das neue Image und starte den Container neu:",
       "dockerComposeLabel": "Oder mit Docker Compose:",
       "copy": "Kopieren",
-      "copied": "Kopiert"
+      "copied": "Kopiert",
+      "telemetryTitle": "Ausgehende Netzwerkanfragen",
+      "telemetryWindow": "Letzte 24 Std.",
+      "telemetryRequests": "Anfragen",
+      "telemetryNotModified": "304 Cache-Hits",
+      "telemetryBytes": "Heruntergeladen",
+      "telemetryErrors": "Fehler"
     },
     "resetDefaults": "Auf Standard zurücksetzen",
     "close": "Schließen"

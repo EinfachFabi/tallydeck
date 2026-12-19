@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseFeedXml, looksLikeFeed } from '../feedParser.ts';
+import { parseFeedXml, looksLikeFeed, canonicalizeUrl, parseFeedDate } from '../feedParser.ts';
+import { AppError } from '../errors.ts';
 import { extractChannelId, normalizeYouTubeInput, resolveYouTubeFeed, resolveRssFeed, discoverFeedLinks } from '../resolvers.ts';
 import type { FetchText } from '../http.ts';
 import { ATOM_FEED_XML, CHANNEL_ID, WEBSITE_HTML, YOUTUBE_CHANNEL_HTML, rssFeedXml, youtubeFeedXml } from './fixtures.ts';
@@ -103,4 +104,156 @@ test('discovers RSS feeds from a website via <link rel="alternate">', async () =
   const fetch = fakeFetch({ 'https://news.example.com/': WEBSITE_HTML, 'https://news.example.com/feed.xml': xml });
   const res = await resolveRssFeed('news.example.com/', fetch);
   assert.equal(res.feedUrl, 'https://news.example.com/feed.xml');
+});
+
+// ---------- Adversarial Real-World Syndication Corpus ----------
+
+test('parses JSON Feed 1.1 with authors, banner images, and HTML content', async () => {
+  const jsonFeed = JSON.stringify({
+    version: 'https://jsonfeed.org/version/1.1',
+    title: 'Daring JSON',
+    home_page_url: 'https://json.example.com/',
+    icon: 'https://json.example.com/icon.png',
+    items: [
+      {
+        id: 'post-1',
+        url: 'https://json.example.com/posts/1?utm_source=rss&keep=yes',
+        title: 'JSON Feed Works',
+        content_html: '<p>Hello <b>world</b><script>alert(1)</script></p><img src="https://json.example.com/pixel.gif" width="1" height="1"><img src="https://json.example.com/hero.jpg">',
+        date_published: '2026-12-01T08:00:00Z',
+        authors: [{ name: 'Brent Simmons' }],
+      },
+    ],
+  });
+  assert.equal(looksLikeFeed(jsonFeed), true);
+  const parsed = await parseFeedXml(jsonFeed, 'rss', 'https://json.example.com/feed.json');
+  assert.equal(parsed.title, 'Daring JSON');
+  assert.equal(parsed.iconUrl, 'https://json.example.com/icon.png');
+  assert.equal(parsed.items.length, 1);
+  assert.equal(parsed.items[0].url, 'https://json.example.com/posts/1?keep=yes');
+  assert.equal(parsed.items[0].author, 'Brent Simmons');
+  assert.equal(parsed.items[0].thumbnailUrl, 'https://json.example.com/hero.jpg');
+  assert.equal(parsed.items[0].summary, 'Hello world');
+});
+
+test('parses RDF / RSS 1.0 feeds where items are siblings of <channel>', async () => {
+  const rdf = `<?xml version="1.0" encoding="UTF-8"?>
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+           xmlns="http://purl.org/rss/1.0/"
+           xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <channel rdf:about="https://rdf.example.org/">
+      <title>Classic RDF</title>
+      <link>https://rdf.example.org/</link>
+    </channel>
+    <item rdf:about="https://rdf.example.org/1">
+      <title>RDF Entry</title>
+      <link>https://rdf.example.org/1</link>
+      <dc:creator>Ada</dc:creator>
+      <dc:date>2026-12-05T12:00:00Z</dc:date>
+      <description>RDF summary text</description>
+    </item>
+  </rdf:RDF>`;
+  assert.equal(looksLikeFeed(rdf), true);
+  const parsed = await parseFeedXml(rdf, 'rss');
+  assert.equal(parsed.title, 'Classic RDF');
+  assert.equal(parsed.items.length, 1);
+  assert.equal(parsed.items[0].title, 'RDF Entry');
+  assert.equal(parsed.items[0].author, 'Ada');
+});
+
+test('honors Atom xml:base inheritance, multiple links, published vs updated, and RSS <ttl>', async () => {
+  const atom = `<?xml version="1.0" encoding="utf-8"?>
+  <feed xmlns="http://www.w3.org/2005/Atom" xml:base="https://sub.example.org/blog/">
+    <title>Base Test</title>
+    <link rel="self" href="atom.xml"/>
+    <link rel="alternate" type="text/html" href="index.html"/>
+    <entry xml:base="2026/12/">
+      <id>urn:post:1</id>
+      <title type="html">&lt;em&gt;Relative&lt;/em&gt; &amp; Safe</title>
+      <link rel="replies" href="comments.xml"/>
+      <link rel="alternate" type="text/html" href="hello.html?fbclid=xyz&amp;id=7"/>
+      <published>2026-12-01T10:00:00Z</published>
+      <updated>2026-12-10T10:00:00Z</updated>
+      <summary>Body</summary>
+    </entry>
+  </feed>`;
+  const parsed = await parseFeedXml(atom, 'rss');
+  assert.equal(parsed.siteUrl, 'https://sub.example.org/blog/index.html');
+  assert.equal(parsed.items[0].url, 'https://sub.example.org/blog/2026/12/hello.html?id=7');
+  assert.equal(parsed.items[0].title, 'Relative & Safe');
+  assert.equal(parsed.items[0].publishedAt, Date.parse('2026-12-01T10:00:00Z'));
+
+  const ttlRss = `<rss version="2.0" xmlns:sy="http://purl.org/rss/1.0/modules/syndication/">
+    <channel>
+      <title>Slow Blog</title>
+      <link>https://slow.example.org</link>
+      <ttl>120</ttl>
+      <item><title>A</title><link>https://slow.example.org/a</link><pubDate>Mon, 10 Nov 26 12:00:00 CEST</pubDate></item>
+    </channel>
+  </rss>`;
+  const slow = await parseFeedXml(ttlRss, 'rss');
+  assert.equal(slow.ttlMinutes, 120);
+  assert.equal(slow.items[0].publishedAt, Date.parse('2026-11-10T10:00:00Z'));
+});
+
+test('canonicalizes tracking query parameters without harming YouTube watch URLs and parses legacy dates', () => {
+  assert.equal(
+    canonicalizeUrl('https://news.example.com/a?utm_source=x&utm_medium=y&fbclid=123&page=2', null),
+    'https://news.example.com/a?page=2',
+  );
+  assert.equal(
+    canonicalizeUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ&utm_campaign=share', null),
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+  );
+  assert.equal(parseFeedDate('Mon, 10 Nov 26 08:30:00 EDT'), Date.parse('2026-11-10T12:30:00Z'));
+  assert.equal(parseFeedDate('Tue, 10 Nov 2026 09:00:00 JST'), Date.parse('2026-11-10T00:00:00Z'));
+});
+
+test('rejects XML Billion Laughs / ENTITY expansion attacks cleanly', async () => {
+  const bomb = `<?xml version="1.0"?>
+  <!DOCTYPE lolz [
+    <!ENTITY lol "lol">
+    <!ENTITY lol2 "&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;">
+  ]>
+  <rss version="2.0"><channel><title>&lol2;</title></channel></rss>`;
+  await assert.rejects(parseFeedXml(bomb, 'rss'), (err: unknown) => err instanceof AppError && err.code === 'not_a_feed');
+});
+
+test('parser fuzz test: 300 adversarial mutated XML/HTML/JSON inputs produce zero uncaught crashes', async () => {
+  let seed = 1337;
+  const nextRand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  const fragments = [
+    '<rss version="2.0"><channel>',
+    '<feed xmlns="http://www.w3.org/2005/Atom">',
+    '<item><title>',
+    '<entry><link href="',
+    '<![CDATA[',
+    ']]>',
+    '<!-- comment -->',
+    '&amp;&invalid;&#999999999;&#x110000;',
+    '</channel></rss>',
+    '</feed>',
+    '{"version":"https://jsonfeed.org/version/1.1","items":[',
+    '{"id":1,"url":"javascript:alert(1)"}]}',
+    '<script>var x = "<img src=1>";</script>',
+    '<<<>>>"""\'\'\'',
+    '\u0000\ufffd',
+  ];
+
+  for (let i = 0; i < 300; i++) {
+    const parts: string[] = [];
+    const count = 1 + Math.floor(nextRand() * 14);
+    for (let j = 0; j < count; j++) {
+      parts.push(fragments[Math.floor(nextRand() * fragments.length)]);
+    }
+    const mutated = parts.join('');
+    try {
+      await parseFeedXml(mutated, nextRand() > 0.5 ? 'rss' : 'youtube', 'https://fuzz.example.test/feed');
+    } catch (err) {
+      assert.ok(err instanceof AppError, `unexpected non-AppError crash on fuzz input #${i}: ${String(err)}`);
+    }
+  }
 });

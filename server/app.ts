@@ -1,7 +1,10 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyStatic from '@fastify/static';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
+import zlib from 'node:zlib';
 import type { DatabaseSync } from './db.ts';
 import { isFeedType, type FeedType } from './db.ts';
 import type { FeedService } from './feedService.ts';
@@ -12,12 +15,49 @@ import { config } from './config.ts';
 import { createVersionService, type VersionService } from './versionService.ts';
 import { createTwitchService, type TwitchService } from './twitchService.ts';
 import { createAnimeService, type AnimeService } from './animeService.ts';
+import { createEventBus, type EventBus } from './events.ts';
+
+const brotliCompressAsync = promisify(zlib.brotliCompress);
+const gzipAsync = promisify(zlib.gzip);
+
+const COMPRESS_MIN_BYTES = 1024;
+const AUTO_ARCHIVE_THROTTLE_MS = 15 * 60_000;
+
+const ETAG_PREFIXES = [
+  '/api/items',
+  '/api/feeds',
+  '/api/topics',
+  '/api/twitch/streams',
+  '/api/anime/schedule',
+  '/api/anime/upcoming',
+  '/api/telemetry',
+];
+
+function isCompressibleContentType(ct: string): boolean {
+  const base = ct.toLowerCase().split(';')[0].trim();
+  return (
+    base === 'application/json' ||
+    base === 'text/html' ||
+    base === 'text/css' ||
+    base === 'application/javascript' ||
+    base === 'text/javascript' ||
+    base === 'image/svg+xml' ||
+    base === 'text/x-opml' ||
+    base === 'text/plain'
+  );
+}
+
+function shouldAttachEtag(url: string): boolean {
+  const path = url.split('?')[0];
+  return ETAG_PREFIXES.includes(path);
+}
 
 export interface AppOptions {
   db: DatabaseSync;
   feedService: FeedService;
   twitchService?: TwitchService;
   animeService?: AnimeService;
+  eventBus?: EventBus;
   staticDir?: string;
   pollIntervalMinutes?: number;
   twitchPollIntervalMinutes?: number;
@@ -52,6 +92,7 @@ function parseBool(value: unknown): boolean {
 
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const { db, feedService } = options;
+  const eventBus = options.eventBus ?? createEventBus();
   const defaultPollInterval = options.pollIntervalMinutes ?? 15;
   const defaultTwitchPollInterval = options.twitchPollIntervalMinutes ?? 15;
   const defaultAnimePollInterval = options.animePollIntervalMinutes ?? 60;
@@ -61,6 +102,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       clientId: config.twitchClientId,
       clientSecret: config.twitchClientSecret,
       defaultPollIntervalMinutes: defaultTwitchPollInterval,
+      eventBus,
     });
   const initialAnimeInterval = repo.getServerSettings(
     db,
@@ -74,11 +116,65 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       db,
       defaultPollIntervalMinutes: initialAnimeInterval,
       libreTranslateUrl: config.libreTranslateUrl,
+      eventBus,
     });
   const versionService =
     options.versionService ??
     createVersionService({ current: config.appVersion, repo: config.updateRepo, enabled: false });
   const app = Fastify({ logger: options.logger ?? false });
+
+  const sseClosers = new Set<() => void>();
+  app.addHook('onClose', async () => {
+    for (const close of sseClosers) close();
+    sseClosers.clear();
+  });
+
+  // Weak ETag (304 Not Modified) + Brotli/Gzip response compression for fast loads.
+  app.addHook('onSend', async (request, reply, payload) => {
+    if (reply.statusCode !== 200) return payload;
+    const ct = String(reply.getHeader('content-type') ?? '');
+    if (ct.startsWith('text/event-stream')) return payload;
+    if (typeof payload !== 'string' && !Buffer.isBuffer(payload)) return payload;
+
+    const buf = typeof payload === 'string' ? Buffer.from(payload, 'utf8') : payload;
+
+    if (request.method === 'GET' && shouldAttachEtag(request.url)) {
+      const etag = `W/"${createHash('sha1').update(buf).digest('base64url').slice(0, 16)}"`;
+      reply.header('ETag', etag);
+      reply.header('Cache-Control', 'no-cache');
+      const inm = request.headers['if-none-match'];
+      if (typeof inm === 'string' && inm.split(',').some((t) => t.trim() === etag)) {
+        reply.code(304);
+        reply.removeHeader('content-length');
+        return '';
+      }
+    }
+
+    if (buf.length < COMPRESS_MIN_BYTES || !isCompressibleContentType(ct) || reply.getHeader('content-encoding')) {
+      return payload;
+    }
+
+    const acceptEncoding = String(request.headers['accept-encoding'] ?? '').toLowerCase();
+    reply.header('Vary', 'Accept-Encoding');
+
+    if (acceptEncoding.includes('br')) {
+      const compressed = await brotliCompressAsync(buf, {
+        params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
+      });
+      reply.header('Content-Encoding', 'br');
+      reply.header('Content-Length', compressed.length);
+      return compressed;
+    }
+
+    if (acceptEncoding.includes('gzip')) {
+      const compressed = await gzipAsync(buf, { level: 6 });
+      reply.header('Content-Encoding', 'gzip');
+      reply.header('Content-Length', compressed.length);
+      return compressed;
+    }
+
+    return payload;
+  });
 
   app.setErrorHandler((err, request, reply) => {
     if (err instanceof AppError) {
@@ -88,6 +184,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     if (status >= 500) request.log.error(err);
     return reply.status(status).send({ error: status >= 500 ? 'internal' : 'bad_request', message: (err as Error).message });
   });
+
+  let lastAutoArchiveRunAt = 0;
 
   // ---------- API ----------
 
@@ -104,6 +202,48 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       lastAnimeSyncAt: animeState.lastAnimeSyncAt,
       animeSyncing: animeState.animeSyncing,
     };
+  });
+
+  /** Server-Sent Events stream pushing instant sync/mutation notifications to connected browsers. */
+  app.get('/api/events', async (request, reply) => {
+    reply.hijack();
+    const raw = reply.raw;
+    raw.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    raw.write(`event: ready\ndata: ${JSON.stringify({ ts: Date.now() })}\n\n`);
+
+    const unsubscribe = eventBus.subscribe((evt) => {
+      if (!raw.writableEnded) {
+        raw.write(`event: ${evt.type}\ndata: ${JSON.stringify(evt)}\n\n`);
+      }
+    });
+
+    const heartbeat = setInterval(() => {
+      if (!raw.writableEnded) raw.write(': ping\n\n');
+    }, 25_000);
+    heartbeat.unref?.();
+
+    const cleanup = () => {
+      clearInterval(heartbeat);
+      unsubscribe();
+      sseClosers.delete(cleanup);
+      if (!raw.writableEnded) raw.end();
+    };
+
+    sseClosers.add(cleanup);
+    request.raw.on('close', cleanup);
+    request.raw.on('error', cleanup);
+  });
+
+  /** Measured outbound HTTP telemetry (24h default window, up to 7d). */
+  app.get('/api/telemetry', async (request) => {
+    const q = (request.query ?? {}) as Record<string, unknown>;
+    const hours = Number(q.hours) || 24;
+    return repo.getTelemetrySummary(db, hours);
   });
 
   app.get('/api/version', async () => versionService.get());
@@ -163,6 +303,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     twitchService.setPollInterval(settings.twitchPollIntervalMinutes);
     animeService.setPollInterval(settings.animePollIntervalMinutes);
     const archived = settings.autoArchiveEnabled ? repo.archiveOldUncompleted(db, settings.autoArchiveDays) : 0;
+    lastAutoArchiveRunAt = Date.now();
+    eventBus.emit('settings', { archived });
     return { settings, archived };
   });
 
@@ -177,6 +319,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     feedService.setPollInterval(result.serverSettings.pollIntervalMinutes);
     twitchService.setPollInterval(result.serverSettings.twitchPollIntervalMinutes);
     animeService.setPollInterval(result.serverSettings.animePollIntervalMinutes);
+    eventBus.emit('feeds', { restored: true });
+    eventBus.emit('twitch', { restored: true });
+    eventBus.emit('topics', { restored: true });
     return result;
   });
 
@@ -202,12 +347,16 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     const category = typeof body.category === 'string' ? body.category : null;
     const feed = repo.updateFeedCategory(db, id, category);
     if (!feed) throw new AppError('feed_not_found', 404, 'Feed not found.');
+    eventBus.emit('feeds', { feedId: id });
+    eventBus.emit('topics');
     return { feed };
   });
 
   app.delete('/api/feeds/:id', async (request, reply) => {
     const id = parseId((request.params as Record<string, unknown>).id);
     if (!repo.deleteFeed(db, id)) throw new AppError('feed_not_found', 404, 'Feed not found.');
+    eventBus.emit('feeds', { deleted: id });
+    eventBus.emit('topics');
     return reply.status(204).send();
   });
 
@@ -219,6 +368,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     const body = (request.body ?? {}) as Record<string, unknown>;
     const topics = repo.createTopic(db, body.name, body.color);
     if (!topics) throw new AppError('invalid_topic', 400, 'Please provide a topic name.');
+    eventBus.emit('topics');
     return reply.status(201).send({ topics });
   });
 
@@ -230,12 +380,16 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     }
     const topics = repo.updateTopic(db, name, { newName: body.newName, color: body.color });
     if (!topics) throw new AppError('topic_not_found', 404, 'Topic not found.');
+    eventBus.emit('topics');
+    eventBus.emit('feeds');
     return { topics };
   });
 
   app.delete('/api/topics/:name', async (request) => {
     const name = String((request.params as Record<string, unknown>).name ?? '');
     if (!repo.deleteTopic(db, name)) throw new AppError('topic_not_found', 404, 'Topic not found.');
+    eventBus.emit('topics');
+    eventBus.emit('feeds');
     return { topics: repo.listTopics(db) };
   });
 
@@ -276,9 +430,14 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       category: optionalString(q.category),
       hideShorts: parseBool(q.hideShorts),
     };
-    const serverSettings = repo.getServerSettings(db, options.pollIntervalMinutes ?? 15);
-    if (serverSettings.autoArchiveEnabled) {
-      repo.archiveOldUncompleted(db, serverSettings.autoArchiveDays);
+    // Throttle auto-archive on GET so /api/items stays a pure read-only SQLite query under normal load.
+    const nowTs = Date.now();
+    if (nowTs - lastAutoArchiveRunAt >= AUTO_ARCHIVE_THROTTLE_MS) {
+      const serverSettings = repo.getServerSettings(db, options.pollIntervalMinutes ?? 15);
+      if (serverSettings.autoArchiveEnabled) {
+        repo.archiveOldUncompleted(db, serverSettings.autoArchiveDays, nowTs);
+      }
+      lastAutoArchiveRunAt = nowTs;
     }
     const inboxLimit = Math.min(Math.max(Number(q.inboxLimit) || 100, 1), 5000);
     const completedLimit = Math.min(Math.max(Number(q.completedLimit) || 100, 1), 5000);
@@ -405,11 +564,24 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   // ---------- Frontend (single-page app) ----------
 
   if (options.staticDir && existsSync(join(options.staticDir, 'index.html'))) {
-    await app.register(fastifyStatic, { root: options.staticDir, wildcard: false });
+    await app.register(fastifyStatic, {
+      root: options.staticDir,
+      wildcard: false,
+      setHeaders: (res, filePath) => {
+        if (filePath.includes('/assets/') || filePath.includes('\\assets\\')) {
+          res.header('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (filePath.endsWith('index.html')) {
+          res.header('Cache-Control', 'no-cache');
+        } else {
+          res.header('Cache-Control', 'public, max-age=3600');
+        }
+      },
+    });
     app.setNotFoundHandler((request, reply) => {
       if (request.method !== 'GET' || request.url.startsWith('/api/')) {
         return reply.status(404).send({ error: 'not_found', message: 'Not found.' });
       }
+      reply.header('Cache-Control', 'no-cache');
       return reply.type('text/html').sendFile('index.html');
     });
   } else {

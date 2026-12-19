@@ -49,6 +49,7 @@ function Thumbnail({ item, type, done }: { item: Item; type: FeedType; done?: bo
           src={item.thumbnailUrl}
           alt=""
           loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setBroken(true)}
           className={cn(
@@ -98,6 +99,7 @@ function ItemFeedAvatar({ item, type, done }: { item: Item; type: FeedType; done
         src={src}
         alt=""
         loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         onError={() => setFailedSrc(src)}
         className={cn(

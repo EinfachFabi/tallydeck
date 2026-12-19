@@ -1,5 +1,7 @@
 import type { DatabaseSync } from './db.ts';
 import { AppError, errorMessage } from './errors.ts';
+import { parseRetryAfterMs } from './http.ts';
+import type { EventBus } from './events.ts';
 import * as repo from './repository.ts';
 
 const GQL_ENDPOINT = 'https://gql.twitch.tv/gql';
@@ -95,6 +97,8 @@ export interface TwitchServiceOptions {
   fetchImpl?: typeof fetch;
   logger?: TwitchLogger;
   defaultPollIntervalMinutes?: number;
+  eventBus?: EventBus;
+  now?: () => number;
 }
 
 /**
@@ -141,9 +145,18 @@ function chunk<T>(items: T[], size: number): T[][] {
   return out;
 }
 
+const TWITCH_CACHE_KEY = 'twitch:live_v1';
+
+interface PersistedTwitchCache {
+  live: Record<string, TwitchLiveInfo>;
+  lastSyncedAt: number | null;
+}
+
 export function createTwitchService(db: DatabaseSync, options: TwitchServiceOptions = {}) {
   const fetchImpl = options.fetchImpl ?? fetch;
   const logger = options.logger;
+  const eventBus = options.eventBus;
+  const now = options.now ?? Date.now;
   const clientId = options.clientId?.trim() || undefined;
   const clientSecret = options.clientSecret?.trim() || undefined;
   const mode: TwitchApiMode = clientId && clientSecret ? 'helix' : 'gql';
@@ -152,7 +165,24 @@ export function createTwitchService(db: DatabaseSync, options: TwitchServiceOpti
   const liveMap = new Map<string, TwitchLiveInfo>();
   let lastSyncedAt: number | null = null;
   let lastError: string | null = null;
+  let failureCount = 0;
+  let backoffUntil = 0;
   let running: Promise<TwitchStreamsResponse> | null = null;
+
+  // Hydrate persisted warm live snapshot from SQLite so restarts never blank the Twitch view.
+  const cachedSnapshot = repo.getServiceCache<PersistedTwitchCache>(db, TWITCH_CACHE_KEY);
+  if (cachedSnapshot?.value) {
+    lastSyncedAt = cachedSnapshot.value.lastSyncedAt ?? cachedSnapshot.fetchedAt;
+    for (const [k, v] of Object.entries(cachedSnapshot.value.live ?? {})) {
+      liveMap.set(k, v);
+    }
+  }
+
+  function persistLiveCache(): void {
+    const live: Record<string, TwitchLiveInfo> = {};
+    for (const [k, v] of liveMap) live[k] = v;
+    repo.setServiceCache(db, TWITCH_CACHE_KEY, { live, lastSyncedAt }, lastSyncedAt ?? now());
+  }
 
   let helixToken: { value: string; expiresAt: number } | null = null;
   let helixTokenPromise: Promise<string> | null = null;
@@ -166,13 +196,54 @@ export function createTwitchService(db: DatabaseSync, options: TwitchServiceOpti
     defaultPollInterval,
   ).twitchPollIntervalMinutes;
 
-  async function fetchJson(url: string, init: RequestInit): Promise<{ status: number; data: unknown }> {
+  async function fetchJson(
+    url: string,
+    init: RequestInit,
+  ): Promise<{ status: number; data: unknown; retryAfterMs: number | null }> {
+    const started = now();
+    let host = 'twitch.tv';
+    try {
+      host = new URL(url).hostname.toLowerCase();
+    } catch {
+      /* keep default */
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
       const res = await fetchImpl(url, { ...init, signal: controller.signal });
-      const data = await res.json().catch(() => null);
-      return { status: res.status, data };
+      const rawText = await res.text().catch(() => '');
+      const retryAfterMs = parseRetryAfterMs(res.headers?.get?.('retry-after'), now());
+      let data: unknown = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        data = null;
+      }
+      repo.recordFetchTelemetry(db, {
+        service: 'twitch',
+        host,
+        url,
+        status: res.status,
+        notModified: res.status === 304,
+        bytesIn: Buffer.byteLength(rawText, 'utf8'),
+        durationMs: Math.max(0, now() - started),
+        error: res.status >= 400 ? `HTTP ${res.status}` : null,
+        createdAt: now(),
+      });
+      return { status: res.status, data, retryAfterMs };
+    } catch (err) {
+      repo.recordFetchTelemetry(db, {
+        service: 'twitch',
+        host,
+        url,
+        status: null,
+        notModified: false,
+        bytesIn: 0,
+        durationMs: Math.max(0, now() - started),
+        error: errorMessage(err),
+        createdAt: now(),
+      });
+      throw err;
     } finally {
       clearTimeout(timer);
     }
@@ -401,14 +472,20 @@ export function createTwitchService(db: DatabaseSync, options: TwitchServiceOpti
     };
   }
 
-  async function refresh(): Promise<TwitchStreamsResponse> {
+  async function refresh(manual = true): Promise<TwitchStreamsResponse> {
     if (running) return running;
+    if (!manual && now() < backoffUntil) {
+      return buildResponse();
+    }
     running = (async () => {
       const stored = repo.listTwitchChannels(db);
       if (stored.length === 0) {
         liveMap.clear();
-        lastSyncedAt = Date.now();
+        lastSyncedAt = now();
         lastError = null;
+        failureCount = 0;
+        backoffUntil = 0;
+        persistLiveCache();
         return buildResponse();
       }
       try {
@@ -435,10 +512,18 @@ export function createTwitchService(db: DatabaseSync, options: TwitchServiceOpti
             liveMap.delete(ch.login);
           }
         }
-        lastSyncedAt = Date.now();
+        lastSyncedAt = now();
         lastError = null;
+        failureCount = 0;
+        backoffUntil = 0;
+        persistLiveCache();
+        eventBus?.emit('twitch', { channels: stored.length });
       } catch (err) {
         lastError = errorMessage(err);
+        failureCount += 1;
+        const baseMs = currentPollIntervalMinutes * 60_000;
+        const waitMs = Math.min(4 * 60 * 60_000, baseMs * 2 ** Math.min(failureCount - 1, 4));
+        backoffUntil = now() + waitMs;
         logger?.warn(`Twitch sync failed (${mode}): ${lastError}`);
       }
       return buildResponse();
@@ -484,8 +569,10 @@ export function createTwitchService(db: DatabaseSync, options: TwitchServiceOpti
       liveMap.delete(info.login);
     }
     if (lastSyncedAt === null) {
-      lastSyncedAt = Date.now();
+      lastSyncedAt = now();
     }
+    persistLiveCache();
+    eventBus?.emit('twitch', { added: info.login });
 
     const created = repo.getTwitchChannel(db, id)!;
     return {
@@ -510,6 +597,8 @@ export function createTwitchService(db: DatabaseSync, options: TwitchServiceOpti
     const deleted = repo.deleteTwitchChannel(db, id);
     if (deleted) {
       liveMap.delete(existing.login);
+      persistLiveCache();
+      eventBus?.emit('twitch', { removed: existing.login });
     }
     return deleted;
   }
@@ -629,7 +718,7 @@ export function createTwitchService(db: DatabaseSync, options: TwitchServiceOpti
     if (!schedulerActive) return;
     const ms = currentPollIntervalMinutes * 60_000;
     schedulerTimer = setInterval(() => {
-      void refresh();
+      void refresh(false);
     }, ms);
     schedulerTimer.unref?.();
   }
@@ -646,9 +735,11 @@ export function createTwitchService(db: DatabaseSync, options: TwitchServiceOpti
     applySchedulerTimer();
 
     startupTimer = setTimeout(() => {
-      if (repo.listTwitchChannels(db).length > 0) {
-        void refresh();
-      }
+      if (repo.listTwitchChannels(db).length === 0) return;
+      // Avoid cold-start request storm on container restart when persisted snapshot is still fresh.
+      const intervalMs = currentPollIntervalMinutes * 60_000;
+      if (lastSyncedAt !== null && now() - lastSyncedAt < intervalMs) return;
+      void refresh(false);
     }, 3_000);
     startupTimer.unref?.();
 

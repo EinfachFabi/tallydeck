@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { config } from './config.ts';
 import { openDatabase } from './db.ts';
+import { createEventBus } from './events.ts';
 import { createFeedService } from './feedService.ts';
 import { createTwitchService } from './twitchService.ts';
 import { createAnimeService } from './animeService.ts';
@@ -22,18 +23,20 @@ function findStaticDir(): string | undefined {
 
 async function main() {
   const db = openDatabase(config.dbPath);
+  const eventBus = createEventBus();
 
   let app: FastifyInstance | undefined;
   const logger = {
     info: (msg: string) => app?.log.info(msg),
     warn: (msg: string) => app?.log.warn(msg),
   };
-  const feedService = createFeedService(db, defaultFetchText, logger);
+  const feedService = createFeedService(db, defaultFetchText, logger, { eventBus });
   const twitchService = createTwitchService(db, {
     clientId: config.twitchClientId,
     clientSecret: config.twitchClientSecret,
     defaultPollIntervalMinutes: config.twitchPollIntervalMinutes,
     logger,
+    eventBus,
   });
   const initialAnimeInterval = repo.getServerSettings(
     db,
@@ -46,6 +49,7 @@ async function main() {
     defaultPollIntervalMinutes: initialAnimeInterval,
     libreTranslateUrl: config.libreTranslateUrl,
     logger,
+    eventBus,
   });
 
   app = await buildApp({
@@ -53,6 +57,7 @@ async function main() {
     feedService,
     twitchService,
     animeService,
+    eventBus,
     staticDir: findStaticDir(),
     pollIntervalMinutes: config.pollIntervalMinutes,
     twitchPollIntervalMinutes: config.twitchPollIntervalMinutes,
@@ -62,6 +67,7 @@ async function main() {
       current: config.appVersion,
       repo: config.updateRepo,
       enabled: config.updateCheck,
+      db,
     }),
   });
 
@@ -75,7 +81,7 @@ async function main() {
   const twitchState = twitchService.getSyncState();
   const animeState = animeService.getSyncState();
   app.log.info(
-    activePoll > 0 ? `Background sync every ${activePoll} minutes` : 'Background sync disabled (Off)',
+    activePoll > 0 ? `Background sync every ${activePoll} minutes (adaptive per-feed queue)` : 'Background sync disabled (Off)',
   );
   app.log.info(
     `Twitch background sync (${twitchState.mode.toUpperCase()}) every ${twitchState.twitchPollIntervalMinutes} minutes`,

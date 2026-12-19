@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { DatabaseSync, FeedType } from './db.ts';
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
@@ -29,6 +30,15 @@ export interface FeedDto {
   category: string | null;
   lastFetchedAt: number | null;
   lastError: string | null;
+  etag?: string | null;
+  lastModified?: string | null;
+  httpStatus?: number | null;
+  nextFetchAt?: number | null;
+  failureCount?: number;
+  backoffUntil?: number | null;
+  pausedReason?: string | null;
+  avgPublishIntervalMs?: number | null;
+  cacheControlMaxAge?: number | null;
   createdAt: number;
   unreadCount: number;
   totalCount: number;
@@ -111,6 +121,15 @@ function toFeedDto(row: Row): FeedDto {
     category: str(row.category),
     lastFetchedAt: num(row.last_fetched_at),
     lastError: str(row.last_error),
+    etag: str(row.etag),
+    lastModified: str(row.last_modified),
+    httpStatus: num(row.http_status),
+    nextFetchAt: num(row.next_fetch_at),
+    failureCount: Number(row.failure_count ?? 0),
+    backoffUntil: num(row.backoff_until),
+    pausedReason: str(row.paused_reason),
+    avgPublishIntervalMs: num(row.avg_publish_interval_ms),
+    cacheControlMaxAge: num(row.cache_control_max_age),
     createdAt: Number(row.created_at),
     unreadCount: Number(row.unread_count ?? 0),
     totalCount: Number(row.total_count ?? 0),
@@ -418,6 +437,151 @@ export function updateFeedFetchState(db: DatabaseSync, id: number, error: string
   db.prepare('UPDATE feeds SET last_fetched_at = ?, last_error = ? WHERE id = ?').run(now, error, id);
 }
 
+export interface FeedSyncSuccessPatch {
+  httpStatus: number;
+  etag?: string | null;
+  lastModified?: string | null;
+  nextFetchAt: number;
+  avgPublishIntervalMs?: number | null;
+  cacheControlMaxAge?: number | null;
+  permanentRedirectUrl?: string | null;
+  title?: string | null;
+  iconUrl?: string | null;
+  siteUrl?: string | null;
+  now?: number;
+}
+
+/** Updates a feed after a successful (200 or 304) sync, including conditional HTTP headers and 301/308 URL rewrite. */
+export function updateFeedSyncSuccess(db: DatabaseSync, id: number, patch: FeedSyncSuccessPatch): void {
+  const now = patch.now ?? Date.now();
+  db.prepare(
+    `UPDATE feeds
+        SET last_fetched_at         = ?,
+            last_error              = NULL,
+            http_status             = ?,
+            etag                    = CASE WHEN ? IS NOT NULL THEN ? ELSE etag END,
+            last_modified           = CASE WHEN ? IS NOT NULL THEN ? ELSE last_modified END,
+            next_fetch_at           = ?,
+            failure_count           = 0,
+            backoff_until           = NULL,
+            paused_reason           = NULL,
+            avg_publish_interval_ms = COALESCE(?, avg_publish_interval_ms),
+            cache_control_max_age   = ?,
+            title                   = COALESCE(?, title),
+            icon_url                = COALESCE(?, icon_url),
+            site_url                = COALESCE(?, site_url)
+      WHERE id = ?`,
+  ).run(
+    now,
+    patch.httpStatus,
+    patch.etag ?? null,
+    patch.etag ?? null,
+    patch.lastModified ?? null,
+    patch.lastModified ?? null,
+    patch.nextFetchAt,
+    patch.avgPublishIntervalMs ?? null,
+    patch.cacheControlMaxAge ?? null,
+    patch.title ?? null,
+    patch.iconUrl ?? null,
+    patch.siteUrl ?? null,
+    id,
+  );
+
+  // Persist 301/308 permanent redirect if it does not collide with another existing feed.
+  if (patch.permanentRedirectUrl) {
+    const existing = getFeed(db, id);
+    if (existing && existing.feedUrl !== patch.permanentRedirectUrl) {
+      const collision = findFeedByUrl(db, existing.type, patch.permanentRedirectUrl);
+      if (!collision) {
+        db.prepare('UPDATE feeds SET feed_url = ? WHERE id = ?').run(patch.permanentRedirectUrl, id);
+      }
+    }
+  }
+}
+
+export interface FeedSyncFailurePatch {
+  error: string;
+  httpStatus?: number | null;
+  failureCount: number;
+  backoffUntil: number | null;
+  nextFetchAt: number | null;
+  pausedReason?: string | null;
+  now?: number;
+}
+
+/** Updates a feed after a failed sync (records backoff, Retry-After, or 410 Gone auto-pause). */
+export function updateFeedSyncFailure(db: DatabaseSync, id: number, patch: FeedSyncFailurePatch): void {
+  const now = patch.now ?? Date.now();
+  db.prepare(
+    `UPDATE feeds
+        SET last_fetched_at = ?,
+            last_error      = ?,
+            http_status     = COALESCE(?, http_status),
+            failure_count   = ?,
+            backoff_until   = ?,
+            next_fetch_at   = ?,
+            paused_reason   = ?
+      WHERE id = ?`,
+  ).run(
+    now,
+    patch.error,
+    patch.httpStatus ?? null,
+    patch.failureCount,
+    patch.backoffUntil,
+    patch.nextFetchAt,
+    patch.pausedReason ?? null,
+    id,
+  );
+}
+
+/** Returns non-paused feeds whose next_fetch_at and backoff_until are due. */
+export function listDueFeeds(db: DatabaseSync, now = Date.now()): FeedDto[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM feeds
+        WHERE paused_reason IS NULL
+          AND (next_fetch_at IS NULL OR next_fetch_at <= ?)
+          AND (backoff_until IS NULL OR backoff_until <= ?)
+        ORDER BY COALESCE(next_fetch_at, 0) ASC, id ASC`,
+    )
+    .all(now, now) as Row[];
+  return rows.map(toFeedDto);
+}
+
+/** Adjusts scheduled next_fetch_at when the user changes pollIntervalMinutes without triggering a thundering herd. */
+export function rescheduleActiveFeeds(db: DatabaseSync, intervalMs: number, now = Date.now()): void {
+  if (intervalMs <= 0) return;
+  const ceiling = now + intervalMs;
+  db.prepare(
+    `UPDATE feeds
+        SET next_fetch_at = ?
+      WHERE paused_reason IS NULL
+        AND (backoff_until IS NULL OR backoff_until <= ?)
+        AND next_fetch_at > ?`,
+  ).run(ceiling, now, ceiling);
+}
+
+/** Computes the median interval between recent published items for adaptive polling. */
+export function estimateFeedPublishIntervalMs(db: DatabaseSync, feedId: number): number | null {
+  const rows = db
+    .prepare(
+      `SELECT published_at FROM items
+        WHERE feed_id = ? AND published_at IS NOT NULL
+        ORDER BY published_at DESC
+        LIMIT 12`,
+    )
+    .all(feedId) as Row[];
+  if (rows.length < 2) return null;
+  const gaps: number[] = [];
+  for (let i = 0; i < rows.length - 1; i++) {
+    const gap = Number(rows[i].published_at) - Number(rows[i + 1].published_at);
+    if (gap > 0) gaps.push(gap);
+  }
+  if (gaps.length === 0) return null;
+  gaps.sort((a, b) => a - b);
+  return gaps[Math.floor(gaps.length / 2)];
+}
+
 export function updateFeedMeta(
   db: DatabaseSync,
   id: number,
@@ -434,34 +598,79 @@ export function updateFeedMeta(
 
 // ---------- Items ----------
 
+export function computeItemContentHash(item: NormalizedItem): string {
+  return createHash('sha256')
+    .update(
+      [
+        item.title,
+        item.url,
+        item.thumbnailUrl ?? '',
+        item.author ?? '',
+        item.summary ?? '',
+        item.isShort ? '1' : '0',
+      ].join('\u001f'),
+    )
+    .digest('hex')
+    .slice(0, 24);
+}
+
 /**
- * Inserts new items, ignoring items that already exist (same feed + external id).
- * Existing items keep their completion state. Returns number of newly inserted items.
+ * Inserts new items and safely updates mutable metadata (title, url, thumbnail, author, summary)
+ * when an existing item's content hash changes—never overwriting user state (is_completed, is_starred).
+ * Returns the number of newly inserted items (metadata updates are not counted as new items).
  */
 export function insertItems(db: DatabaseSync, feedId: number, items: NormalizedItem[], now = Date.now()): number {
   if (items.length === 0) return 0;
-  const stmt = db.prepare(
-    `INSERT OR IGNORE INTO items
-       (feed_id, external_id, title, url, thumbnail_url, author, summary, published_at, is_short, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  const selectExisting = db.prepare('SELECT id, content_hash FROM items WHERE feed_id = ? AND external_id = ?');
+  const insertStmt = db.prepare(
+    `INSERT INTO items
+       (feed_id, external_id, title, url, thumbnail_url, author, summary, published_at, is_short, content_hash, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const updateMetaStmt = db.prepare(
+    `UPDATE items
+        SET title         = ?,
+            url           = ?,
+            thumbnail_url = COALESCE(?, thumbnail_url),
+            author        = COALESCE(?, author),
+            summary       = COALESCE(?, summary),
+            is_short      = ?,
+            content_hash  = ?
+      WHERE id = ?`,
   );
   let added = 0;
   db.exec('BEGIN');
   try {
     for (const item of items) {
-      const result = stmt.run(
-        feedId,
-        item.externalId,
-        item.title,
-        item.url,
-        item.thumbnailUrl,
-        item.author,
-        item.summary,
-        item.publishedAt,
-        item.isShort ? 1 : 0,
-        now,
-      );
-      added += Number(result.changes);
+      const hash = computeItemContentHash(item);
+      const existing = selectExisting.get(feedId, item.externalId) as Row | undefined;
+      if (!existing) {
+        insertStmt.run(
+          feedId,
+          item.externalId,
+          item.title,
+          item.url,
+          item.thumbnailUrl,
+          item.author,
+          item.summary,
+          item.publishedAt,
+          item.isShort ? 1 : 0,
+          hash,
+          now,
+        );
+        added += 1;
+      } else if (str(existing.content_hash) !== hash) {
+        updateMetaStmt.run(
+          item.title,
+          item.url,
+          item.thumbnailUrl,
+          item.author,
+          item.summary,
+          item.isShort ? 1 : 0,
+          hash,
+          Number(existing.id),
+        );
+      }
     }
     db.exec('COMMIT');
   } catch (err) {
@@ -1185,4 +1394,227 @@ export function saveAnimeTranslation(
        translated_text = excluded.translated_text,
        updated_at      = excluded.updated_at`,
   ).run(mediaId, lang, sourceText, translatedText, now);
+}
+
+// ---------- Durable Service Cache ----------
+
+export interface ServiceCacheEntry<T> {
+  value: T;
+  fetchedAt: number;
+  expiresAt: number | null;
+}
+
+export function getServiceCache<T>(db: DatabaseSync, key: string): ServiceCacheEntry<T> | null {
+  try {
+    const row = db
+      .prepare('SELECT value, fetched_at, expires_at FROM service_cache WHERE key = ?')
+      .get(key) as Row | undefined;
+    if (!row || typeof row.value !== 'string') return null;
+    return {
+      value: JSON.parse(row.value) as T,
+      fetchedAt: Number(row.fetched_at),
+      expiresAt: num(row.expires_at),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function setServiceCache(
+  db: DatabaseSync,
+  key: string,
+  value: unknown,
+  fetchedAt = Date.now(),
+  expiresAt: number | null = null,
+): void {
+  try {
+    db.prepare(
+      `INSERT INTO service_cache (key, value, fetched_at, expires_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         value      = excluded.value,
+         fetched_at = excluded.fetched_at,
+         expires_at = excluded.expires_at`,
+    ).run(key, JSON.stringify(value), fetchedAt, expiresAt);
+  } catch {
+    /* ignore serialization or transient cache write errors */
+  }
+}
+
+export function deleteServiceCache(db: DatabaseSync, key: string): void {
+  try {
+    db.prepare('DELETE FROM service_cache WHERE key = ?').run(key);
+  } catch {
+    /* ignore */
+  }
+}
+
+// ---------- Outbound Fetch Telemetry Ledger ----------
+
+export type TelemetryService = 'rss' | 'youtube' | 'twitch' | 'anime' | 'translate' | 'version';
+
+export interface FetchTelemetryRecord {
+  service: TelemetryService;
+  host: string;
+  url: string;
+  status: number | null;
+  notModified: boolean;
+  bytesIn: number;
+  durationMs: number;
+  error?: string | null;
+  createdAt?: number;
+}
+
+export interface TelemetryServiceStats {
+  service: string;
+  requests: number;
+  notModified: number;
+  errors: number;
+  bytesIn: number;
+  avgDurationMs: number;
+}
+
+export interface TelemetryHostStats {
+  host: string;
+  requests: number;
+  notModified: number;
+  errors: number;
+  bytesIn: number;
+}
+
+export interface TelemetrySummaryDto {
+  windowHours: number;
+  totalRequests: number;
+  notModifiedCount: number;
+  notModifiedRate: number;
+  errorCount: number;
+  totalBytesIn: number;
+  avgDurationMs: number;
+  byService: TelemetryServiceStats[];
+  topHosts: TelemetryHostStats[];
+  recentErrors: { service: string; host: string; status: number | null; error: string; createdAt: number }[];
+}
+
+const TELEMETRY_MAX_ROWS = 2000;
+let telemetryWriteCounter = 0;
+
+export function recordFetchTelemetry(db: DatabaseSync, entry: FetchTelemetryRecord): void {
+  try {
+    const now = entry.createdAt ?? Date.now();
+    db.prepare(
+      `INSERT INTO fetch_telemetry (service, host, url, status, not_modified, bytes_in, duration_ms, error, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      entry.service,
+      entry.host.slice(0, 120),
+      entry.url.slice(0, 500),
+      entry.status,
+      entry.notModified ? 1 : 0,
+      Math.max(0, Math.round(entry.bytesIn)),
+      Math.max(0, Math.round(entry.durationMs)),
+      entry.error ? entry.error.slice(0, 300) : null,
+      now,
+    );
+    telemetryWriteCounter += 1;
+    if (telemetryWriteCounter % 50 === 0) {
+      db.prepare(
+        `DELETE FROM fetch_telemetry
+          WHERE id NOT IN (SELECT id FROM fetch_telemetry ORDER BY id DESC LIMIT ?)`,
+      ).run(TELEMETRY_MAX_ROWS);
+    }
+  } catch {
+    /* telemetry must never disrupt normal sync */
+  }
+}
+
+export function getTelemetrySummary(db: DatabaseSync, windowHours = 24, now = Date.now()): TelemetrySummaryDto {
+  const clampedHours = Math.min(Math.max(Math.round(windowHours) || 24, 1), 168);
+  const since = now - clampedHours * 60 * 60 * 1000;
+
+  const totals = db
+    .prepare(
+      `SELECT COUNT(*) AS total,
+              COALESCE(SUM(not_modified), 0) AS not_mod,
+              COALESCE(SUM(CASE WHEN error IS NOT NULL THEN 1 ELSE 0 END), 0) AS errs,
+              COALESCE(SUM(bytes_in), 0) AS bytes_in,
+              COALESCE(AVG(duration_ms), 0) AS avg_ms
+         FROM fetch_telemetry
+        WHERE created_at >= ?`,
+    )
+    .get(since) as Row;
+
+  const serviceRows = db
+    .prepare(
+      `SELECT service,
+              COUNT(*) AS requests,
+              COALESCE(SUM(not_modified), 0) AS not_mod,
+              COALESCE(SUM(CASE WHEN error IS NOT NULL THEN 1 ELSE 0 END), 0) AS errs,
+              COALESCE(SUM(bytes_in), 0) AS bytes_in,
+              COALESCE(AVG(duration_ms), 0) AS avg_ms
+         FROM fetch_telemetry
+        WHERE created_at >= ?
+        GROUP BY service
+        ORDER BY requests DESC`,
+    )
+    .all(since) as Row[];
+
+  const hostRows = db
+    .prepare(
+      `SELECT host,
+              COUNT(*) AS requests,
+              COALESCE(SUM(not_modified), 0) AS not_mod,
+              COALESCE(SUM(CASE WHEN error IS NOT NULL THEN 1 ELSE 0 END), 0) AS errs,
+              COALESCE(SUM(bytes_in), 0) AS bytes_in
+         FROM fetch_telemetry
+        WHERE created_at >= ?
+        GROUP BY host
+        ORDER BY requests DESC
+        LIMIT 15`,
+    )
+    .all(since) as Row[];
+
+  const errorRows = db
+    .prepare(
+      `SELECT service, host, status, error, created_at
+         FROM fetch_telemetry
+        WHERE created_at >= ? AND error IS NOT NULL
+        ORDER BY created_at DESC
+        LIMIT 10`,
+    )
+    .all(since) as Row[];
+
+  const totalRequests = Number(totals.total ?? 0);
+  const notModifiedCount = Number(totals.not_mod ?? 0);
+
+  return {
+    windowHours: clampedHours,
+    totalRequests,
+    notModifiedCount,
+    notModifiedRate: totalRequests > 0 ? Math.round((notModifiedCount / totalRequests) * 1000) / 10 : 0,
+    errorCount: Number(totals.errs ?? 0),
+    totalBytesIn: Number(totals.bytes_in ?? 0),
+    avgDurationMs: Math.round(Number(totals.avg_ms ?? 0)),
+    byService: serviceRows.map((r) => ({
+      service: String(r.service),
+      requests: Number(r.requests),
+      notModified: Number(r.not_mod),
+      errors: Number(r.errs),
+      bytesIn: Number(r.bytes_in),
+      avgDurationMs: Math.round(Number(r.avg_ms)),
+    })),
+    topHosts: hostRows.map((r) => ({
+      host: String(r.host),
+      requests: Number(r.requests),
+      notModified: Number(r.not_mod),
+      errors: Number(r.errs),
+      bytesIn: Number(r.bytes_in),
+    })),
+    recentErrors: errorRows.map((r) => ({
+      service: String(r.service),
+      host: String(r.host),
+      status: num(r.status),
+      error: String(r.error),
+      createdAt: Number(r.created_at),
+    })),
+  };
 }

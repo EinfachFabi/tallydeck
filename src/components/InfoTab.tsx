@@ -1,9 +1,15 @@
-import { useState } from 'react';
-import { Check, CheckCircle2, Copy, ExternalLink, LoaderCircle, RefreshCw, Terminal } from 'lucide-react';
-import type { VersionInfo } from '../types';
+import { useEffect, useState } from 'react';
+import { Activity, Check, CheckCircle2, Copy, ExternalLink, LoaderCircle, RefreshCw, Terminal } from 'lucide-react';
+import type { TelemetrySummary, VersionInfo } from '../types';
 import { api } from '../api';
 import { useI18n } from '../i18n/I18nContext';
-import { cn, formatRelative } from '../utils/format';
+import { cn, formatNumber, formatRelative } from '../utils/format';
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 interface InfoTabProps {
   versionInfo: VersionInfo | null;
@@ -43,6 +49,22 @@ export function InfoTab({ versionInfo, onVersionChange }: InfoTabProps) {
   const { t, locale } = useI18n();
   const [checking, setChecking] = useState(false);
   const [copiedKey, setCopiedKey] = useState<'pull' | 'compose' | null>(null);
+  const [telemetry, setTelemetry] = useState<TelemetrySummary | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getTelemetry(24)
+      .then((data) => {
+        if (active) setTelemetry(data);
+      })
+      .catch(() => {
+        /* ignore */
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const currentVersion = versionInfo?.current ?? __APP_VERSION__;
   const repoUrl = versionInfo?.repoUrl ?? DEFAULT_REPO_URL;
@@ -173,6 +195,71 @@ export function InfoTab({ versionInfo, onVersionChange }: InfoTabProps) {
           )}
         </div>
       </div>
+
+      {/* Outbound Network Telemetry (24h measured traffic) */}
+      {telemetry && (
+        <div className="space-y-3 rounded-xl border border-line bg-canvas/60 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Activity className="h-4 w-4 text-accent" />
+              <h3 className="text-sm font-semibold text-fg">{t('settings.info.telemetryTitle')}</h3>
+            </div>
+            <span className="text-[11px] text-muted">{t('settings.info.telemetryWindow')}</span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <div className="rounded-lg border border-line/70 bg-surface px-3 py-2">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+                {t('settings.info.telemetryRequests')}
+              </div>
+              <div className="mt-0.5 text-sm font-semibold tabular-nums">
+                {formatNumber(telemetry.totalRequests, locale)}
+              </div>
+            </div>
+            <div className="rounded-lg border border-line/70 bg-surface px-3 py-2">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+                {t('settings.info.telemetryNotModified')}
+              </div>
+              <div className="mt-0.5 text-sm font-semibold tabular-nums text-success">
+                {telemetry.notModifiedRate}%
+              </div>
+            </div>
+            <div className="rounded-lg border border-line/70 bg-surface px-3 py-2">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+                {t('settings.info.telemetryBytes')}
+              </div>
+              <div className="mt-0.5 text-sm font-semibold tabular-nums">
+                {formatBytes(telemetry.totalBytesIn)}
+              </div>
+            </div>
+            <div className="rounded-lg border border-line/70 bg-surface px-3 py-2">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-muted">
+                {t('settings.info.telemetryErrors')}
+              </div>
+              <div className={cn('mt-0.5 text-sm font-semibold tabular-nums', telemetry.errorCount > 0 && 'text-warning')}>
+                {formatNumber(telemetry.errorCount, locale)}
+              </div>
+            </div>
+          </div>
+
+          {telemetry.byService.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {telemetry.byService.map((s) => (
+                <span
+                  key={s.service}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-line/70 bg-surface px-2 py-0.5 text-[11px] text-muted"
+                >
+                  <span className="font-semibold uppercase text-fg">{s.service}</span>
+                  <span className="tabular-nums">{s.requests}</span>
+                  {s.notModified > 0 && (
+                    <span className="tabular-nums text-success">({s.notModified}× 304)</span>
+                  )}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Docker Update Instructions (shown ONLY when a new release is available) */}
       {versionInfo?.updateAvailable && (

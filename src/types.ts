@@ -12,6 +12,10 @@ export interface Feed {
   category: string | null;
   lastFetchedAt: number | null;
   lastError: string | null;
+  httpStatus?: number | null;
+  nextFetchAt?: number | null;
+  failureCount?: number;
+  pausedReason?: string | null;
   createdAt: number;
   unreadCount: number;
   totalCount: number;
@@ -245,4 +249,34 @@ export interface AnimeTranslationResponse {
   text: string;
   translated: boolean;
   cached: boolean;
+}
+
+export interface TelemetryServiceStats {
+  service: string;
+  requests: number;
+  notModified: number;
+  errors: number;
+  bytesIn: number;
+  avgDurationMs: number;
+}
+
+export interface TelemetryHostStats {
+  host: string;
+  requests: number;
+  notModified: number;
+  errors: number;
+  bytesIn: number;
+}
+
+export interface TelemetrySummary {
+  windowHours: number;
+  totalRequests: number;
+  notModifiedCount: number;
+  notModifiedRate: number;
+  errorCount: number;
+  totalBytesIn: number;
+  avgDurationMs: number;
+  byService: TelemetryServiceStats[];
+  topHosts: TelemetryHostStats[];
+  recentErrors: { service: string; host: string; status: number | null; error: string; createdAt: number }[];
 }

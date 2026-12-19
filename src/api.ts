@@ -12,6 +12,7 @@ import type {
   RestoreBackupResult,
   ServerSettings,
   SyncResult,
+  TelemetrySummary,
   Topic,
   TopicColor,
   TwitchImportResult,
@@ -62,6 +63,8 @@ function qs(params: Record<string, string | number | boolean | undefined | null>
 
 export const api = {
   health: () => request<Health>('GET', '/api/health'),
+
+  getTelemetry: (hours = 24) => request<TelemetrySummary>('GET', `/api/telemetry?${qs({ hours })}`),
 
   version: () => request<VersionInfo>('GET', '/api/version'),
 

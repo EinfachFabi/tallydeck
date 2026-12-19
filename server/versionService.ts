@@ -1,10 +1,14 @@
+import type { DatabaseSync } from './db.ts';
+import * as repo from './repository.ts';
+
 /**
  * Update check against GHCR container package tags and GitHub repository version tags.
  *
  * TallyDeck publishes tagged container packages to `ghcr.io` (and version git tags) rather
  * than GitHub Releases. The server checks for the newest `X.Y.Z` version tag at most every
- * `CHECK_INTERVAL_MS` and caches the answer. Failed checks are retried sooner.
- * There is no auto-update: the UI only shows a hint plus the matching docker command.
+ * `CHECK_INTERVAL_MS` and caches the answer (both in memory and SQLite across restarts).
+ * Failed checks are retried sooner. There is no auto-update: the UI only shows a hint plus
+ * the matching docker command.
  */
 
 export interface VersionInfo {
@@ -36,6 +40,7 @@ export interface VersionServiceOptions {
   /** GitHub "owner/name" */
   repo: string;
   enabled: boolean;
+  db?: DatabaseSync;
   fetchLatest?: FetchLatestVersion;
   now?: () => number;
 }
@@ -94,25 +99,37 @@ export function buildPackagesUrl(repo: string): string {
 }
 
 /** Queries the public GHCR OCI registry for version tags of `ghcr.io/<owner>/<repo>`. */
-async function fetchGhcrVersionTags(repo: string): Promise<string[] | null> {
-  const image = repo.toLowerCase();
-  const tokenRes = await fetch(
-    `https://ghcr.io/token?service=ghcr.io&scope=repository:${image}:pull`,
-    {
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': 'TallyDeck-UpdateCheck',
-      },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+async function fetchGhcrVersionTags(repoName: string, db?: DatabaseSync): Promise<string[] | null> {
+  const image = repoName.toLowerCase();
+  const tokenUrl = `https://ghcr.io/token?service=ghcr.io&scope=repository:${image}:pull`;
+  const t0 = Date.now();
+  const tokenRes = await fetch(tokenUrl, {
+    headers: {
+      Accept: 'application/json',
+      'User-Agent': 'TallyDeck-UpdateCheck',
     },
-  );
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  const tokenText = await tokenRes.text().catch(() => '');
+  if (db) {
+    repo.recordFetchTelemetry(db, {
+      service: 'version',
+      host: 'ghcr.io',
+      url: tokenUrl,
+      status: tokenRes.status,
+      notModified: false,
+      bytesIn: Buffer.byteLength(tokenText, 'utf8'),
+      durationMs: Date.now() - t0,
+      error: tokenRes.ok || [401, 403, 404].includes(tokenRes.status) ? null : `HTTP ${tokenRes.status}`,
+    });
+  }
   if (tokenRes.status === 401 || tokenRes.status === 403 || tokenRes.status === 404) {
     return null;
   }
   if (!tokenRes.ok) {
     throw new Error(`GHCR token endpoint responded with HTTP ${tokenRes.status}`);
   }
-  const tokenData = (await tokenRes.json()) as { token?: unknown; access_token?: unknown };
+  const tokenData = JSON.parse(tokenText) as { token?: unknown; access_token?: unknown };
   const token =
     typeof tokenData.token === 'string'
       ? tokenData.token
@@ -121,7 +138,9 @@ async function fetchGhcrVersionTags(repo: string): Promise<string[] | null> {
         : null;
   if (!token) return null;
 
-  const tagsRes = await fetch(`https://ghcr.io/v2/${image}/tags/list?n=1000`, {
+  const tagsUrl = `https://ghcr.io/v2/${image}/tags/list?n=1000`;
+  const t1 = Date.now();
+  const tagsRes = await fetch(tagsUrl, {
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: 'application/json',
@@ -129,72 +148,121 @@ async function fetchGhcrVersionTags(repo: string): Promise<string[] | null> {
     },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
+  const tagsText = await tagsRes.text().catch(() => '');
+  if (db) {
+    repo.recordFetchTelemetry(db, {
+      service: 'version',
+      host: 'ghcr.io',
+      url: tagsUrl,
+      status: tagsRes.status,
+      notModified: false,
+      bytesIn: Buffer.byteLength(tagsText, 'utf8'),
+      durationMs: Date.now() - t1,
+      error: tagsRes.ok || [401, 403, 404].includes(tagsRes.status) ? null : `HTTP ${tagsRes.status}`,
+    });
+  }
   if (tagsRes.status === 401 || tagsRes.status === 403 || tagsRes.status === 404) {
     return null;
   }
   if (!tagsRes.ok) {
     throw new Error(`GHCR API responded with HTTP ${tagsRes.status}`);
   }
-  const data = (await tagsRes.json()) as { tags?: unknown };
+  const data = JSON.parse(tagsText) as { tags?: unknown };
   if (!Array.isArray(data.tags)) return [];
   return data.tags.filter((t): t is string => typeof t === 'string');
 }
 
 /** Queries GitHub repository tags (`/repos/:owner/:repo/tags`) for version tags. */
-async function fetchGitHubRepoTags(repo: string): Promise<string[] | null> {
-  const res = await fetch(`https://api.github.com/repos/${repo}/tags?per_page=100`, {
+async function fetchGitHubRepoTags(repoName: string, db?: DatabaseSync): Promise<string[] | null> {
+  const url = `https://api.github.com/repos/${repoName}/tags?per_page=100`;
+  const t0 = Date.now();
+  const res = await fetch(url, {
     headers: {
       Accept: 'application/vnd.github+json',
       'User-Agent': 'TallyDeck-UpdateCheck',
     },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
+  const rawText = await res.text().catch(() => '');
+  if (db) {
+    repo.recordFetchTelemetry(db, {
+      service: 'version',
+      host: 'api.github.com',
+      url,
+      status: res.status,
+      notModified: false,
+      bytesIn: Buffer.byteLength(rawText, 'utf8'),
+      durationMs: Date.now() - t0,
+      error: res.ok || res.status === 404 ? null : `HTTP ${res.status}`,
+    });
+  }
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`GitHub API responded with HTTP ${res.status}`);
-  const data = (await res.json()) as unknown;
+  const data = JSON.parse(rawText) as unknown;
   if (!Array.isArray(data)) return [];
   return data
     .map((entry) => (entry && typeof entry === 'object' ? (entry as { name?: unknown }).name : undefined))
     .filter((name): name is string => typeof name === 'string');
 }
 
-export const defaultFetchLatest: FetchLatestVersion = async (repo) => {
-  const [ghcrResult, gitTagsResult] = await Promise.allSettled([
-    fetchGhcrVersionTags(repo),
-    fetchGitHubRepoTags(repo),
-  ]);
+export function createDefaultFetchLatest(db?: DatabaseSync): FetchLatestVersion {
+  return async (repoName) => {
+    const [ghcrResult, gitTagsResult] = await Promise.allSettled([
+      fetchGhcrVersionTags(repoName, db),
+      fetchGitHubRepoTags(repoName, db),
+    ]);
 
-  const collected: string[] = [];
-  if (ghcrResult.status === 'fulfilled' && ghcrResult.value) {
-    collected.push(...ghcrResult.value);
-  }
-  if (gitTagsResult.status === 'fulfilled' && gitTagsResult.value) {
-    collected.push(...gitTagsResult.value);
-  }
+    const collected: string[] = [];
+    if (ghcrResult.status === 'fulfilled' && ghcrResult.value) {
+      collected.push(...ghcrResult.value);
+    }
+    if (gitTagsResult.status === 'fulfilled' && gitTagsResult.value) {
+      collected.push(...gitTagsResult.value);
+    }
 
-  if (ghcrResult.status === 'rejected' && gitTagsResult.status === 'rejected') {
-    throw ghcrResult.reason instanceof Error ? ghcrResult.reason : new Error(String(ghcrResult.reason));
-  }
+    if (ghcrResult.status === 'rejected' && gitTagsResult.status === 'rejected') {
+      throw ghcrResult.reason instanceof Error ? ghcrResult.reason : new Error(String(ghcrResult.reason));
+    }
 
-  const version = pickLatestVersionTag(collected);
-  if (!version) return null;
-  return {
-    version,
-    url: buildPackagesUrl(repo),
+    const version = pickLatestVersionTag(collected);
+    if (!version) return null;
+    return {
+      version,
+      url: buildPackagesUrl(repoName),
+    };
   };
-};
+}
+
+export const defaultFetchLatest: FetchLatestVersion = createDefaultFetchLatest();
+
+const VERSION_CACHE_KEY = 'version:check_v1';
+
+interface PersistedVersionCache {
+  latest: LatestPackageVersion | null;
+  checkedAt: number;
+  error: string | null;
+}
 
 export function createVersionService(options: VersionServiceOptions): VersionService {
-  const { current, repo, enabled } = options;
-  const fetchLatest = options.fetchLatest ?? defaultFetchLatest;
+  const { current, repo: repoName, enabled, db } = options;
+  const fetchLatest = options.fetchLatest ?? createDefaultFetchLatest(db);
   const now = options.now ?? Date.now;
-  const repoUrl = `https://github.com/${repo}`;
-  const packagesUrl = buildPackagesUrl(repo);
+  const repoUrl = `https://github.com/${repoName}`;
+  const packagesUrl = buildPackagesUrl(repoName);
 
   let latest: LatestPackageVersion | null = null;
   let checkedAt: number | null = null;
   let error: string | null = null;
   let pending: Promise<void> | null = null;
+
+  if (db) {
+    const cached = repo.getServiceCache<PersistedVersionCache>(db, VERSION_CACHE_KEY);
+    if (cached?.value && typeof cached.value.checkedAt === 'number') {
+      latest = cached.value.latest;
+      checkedAt = cached.value.checkedAt;
+      error = cached.value.error;
+    }
+  }
 
   function snapshot(): VersionInfo {
     const updateAvailable = Boolean(latest && compareVersions(latest.version, current) > 0);
@@ -205,7 +273,7 @@ export function createVersionService(options: VersionServiceOptions): VersionSer
       packageUrl: latest?.url ?? (latest ? packagesUrl : null),
       packagesUrl,
       repoUrl,
-      dockerImage: `ghcr.io/${repo.toLowerCase()}`,
+      dockerImage: `ghcr.io/${repoName.toLowerCase()}`,
       checkEnabled: enabled,
       checkedAt,
       error,
@@ -216,12 +284,15 @@ export function createVersionService(options: VersionServiceOptions): VersionSer
     if (!pending) {
       pending = (async () => {
         try {
-          latest = await fetchLatest(repo);
+          latest = await fetchLatest(repoName);
           error = null;
         } catch (err) {
           error = err instanceof Error ? err.message : String(err);
         } finally {
           checkedAt = now();
+          if (db) {
+            repo.setServiceCache(db, VERSION_CACHE_KEY, { latest, checkedAt, error }, checkedAt);
+          }
           pending = null;
         }
       })();

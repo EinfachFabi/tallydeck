@@ -1,18 +1,28 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import type { FeedType, VersionInfo } from './types';
+import type { SettingsTab } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
-import { SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { DashboardPage } from './pages/DashboardPage';
-import { TwitchPage } from './pages/TwitchPage';
-import { AnimePage } from './pages/AnimePage';
 import { TopicsProvider } from './context/TopicsContext';
 import { api } from './api';
 import { useLocalStorage } from './utils/useLocalStorage';
 
-const HEALTH_POLL_MS = 30_000;
+const TwitchPage = lazy(() => import('./pages/TwitchPage').then((m) => ({ default: m.TwitchPage })));
+const AnimePage = lazy(() => import('./pages/AnimePage').then((m) => ({ default: m.AnimePage })));
+const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
+
+const FALLBACK_HEALTH_POLL_MS = 60_000;
 const VERSION_POLL_MS = 6 * 60 * 60 * 1000;
+
+function RouteFallback() {
+  return (
+    <div className="flex h-full items-center justify-center p-8">
+      <div className="h-6 w-6 animate-spin rounded-full border-2 border-line border-t-accent" />
+    </div>
+  );
+}
 
 export default function App() {
   const location = useLocation();
@@ -29,7 +39,6 @@ export default function App() {
   const knownTwitchSyncAt = useRef<number | null>(null);
   const knownAnimeSyncAt = useRef<number | null>(null);
 
-  // Watch the server's background poller: when it finishes a sync, refresh the visible data.
   const checkHealth = useCallback(async () => {
     try {
       const health = await api.health();
@@ -60,12 +69,43 @@ export default function App() {
     }
   }, []);
 
+  // Subscribe to Server-Sent Events for instant sync updates; only fall back to health polling if SSE fails.
   useEffect(() => {
-    void checkHealth();
-    const id = setInterval(checkHealth, HEALTH_POLL_MS);
-    return () => clearInterval(id);
+    let fallbackTimer: ReturnType<typeof setInterval> | null = null;
+    const startFallback = () => {
+      if (fallbackTimer) return;
+      void checkHealth();
+      fallbackTimer = setInterval(checkHealth, FALLBACK_HEALTH_POLL_MS);
+    };
+    const stopFallback = () => {
+      if (!fallbackTimer) return;
+      clearInterval(fallbackTimer);
+      fallbackTimer = null;
+    };
+
+    if (typeof EventSource === 'undefined') {
+      startFallback();
+      return stopFallback;
+    }
+
+    const es = new EventSource('/api/events');
+    es.addEventListener('ready', stopFallback);
+    es.addEventListener('feeds', () => setRefreshKey((k) => k + 1));
+    es.addEventListener('topics', () => setRefreshKey((k) => k + 1));
+    es.addEventListener('settings', () => setRefreshKey((k) => k + 1));
+    es.addEventListener('twitch', () => setTwitchRefreshKey((k) => k + 1));
+    es.addEventListener('anime', () => setAnimeRefreshKey((k) => k + 1));
+    es.onerror = () => {
+      startFallback();
+    };
+
+    return () => {
+      es.close();
+      stopFallback();
+    };
   }, [checkHealth]);
 
+  // Defer the non-critical version check until after initial paint so first load stays snappy.
   useEffect(() => {
     const fetchVersion = () => {
       api
@@ -75,9 +115,12 @@ export default function App() {
           /* ignore if server unavailable */
         });
     };
-    fetchVersion();
-    const id = setInterval(fetchVersion, VERSION_POLL_MS);
-    return () => clearInterval(id);
+    const deferTimer = setTimeout(fetchVersion, 1_500);
+    const intervalId = setInterval(fetchVersion, VERSION_POLL_MS);
+    return () => {
+      clearTimeout(deferTimer);
+      clearInterval(intervalId);
+    };
   }, []);
 
   return (
@@ -92,49 +135,55 @@ export default function App() {
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <TopBar />
           <main className="flex-1 min-h-0 overflow-y-auto xl:overflow-hidden">
-            <Routes>
-              <Route path="/" element={<Navigate to="/rss" replace />} />
-              <Route
-                path="/youtube"
-                element={
-                  <DashboardPage
-                    key="youtube"
-                    type="youtube"
-                    refreshKey={refreshKey}
-                    onManageFeeds={() => setSettingsTab('manage')}
-                  />
-                }
-              />
-              <Route
-                path="/rss"
-                element={
-                  <DashboardPage
-                    key="rss"
-                    type="rss"
-                    refreshKey={refreshKey}
-                    onManageFeeds={() => setSettingsTab('manage')}
-                  />
-                }
-              />
-              <Route path="/twitch" element={<TwitchPage refreshKey={twitchRefreshKey} />} />
-              <Route path="/anime" element={<AnimePage refreshKey={animeRefreshKey} />} />
-              <Route path="*" element={<Navigate to="/rss" replace />} />
-            </Routes>
+            <Suspense fallback={<RouteFallback />}>
+              <Routes>
+                <Route path="/" element={<Navigate to="/rss" replace />} />
+                <Route
+                  path="/youtube"
+                  element={
+                    <DashboardPage
+                      key="youtube"
+                      type="youtube"
+                      refreshKey={refreshKey}
+                      onManageFeeds={() => setSettingsTab('manage')}
+                    />
+                  }
+                />
+                <Route
+                  path="/rss"
+                  element={
+                    <DashboardPage
+                      key="rss"
+                      type="rss"
+                      refreshKey={refreshKey}
+                      onManageFeeds={() => setSettingsTab('manage')}
+                    />
+                  }
+                />
+                <Route path="/twitch" element={<TwitchPage refreshKey={twitchRefreshKey} />} />
+                <Route path="/anime" element={<AnimePage refreshKey={animeRefreshKey} />} />
+                <Route path="*" element={<Navigate to="/rss" replace />} />
+              </Routes>
+            </Suspense>
           </main>
         </div>
-        <SettingsModal
-          open={settingsTab !== null}
-          initialTab={settingsTab ?? 'appearance'}
-          activeFeedType={activeFeedType}
-          versionInfo={versionInfo}
-          onVersionChange={setVersionInfo}
-          onClose={() => setSettingsTab(null)}
-          onImported={() => {
-            setRefreshKey((k) => k + 1);
-            setTwitchRefreshKey((k) => k + 1);
-            setAnimeRefreshKey((k) => k + 1);
-          }}
-        />
+        {settingsTab !== null && (
+          <Suspense fallback={null}>
+            <SettingsModal
+              open={true}
+              initialTab={settingsTab}
+              activeFeedType={activeFeedType}
+              versionInfo={versionInfo}
+              onVersionChange={setVersionInfo}
+              onClose={() => setSettingsTab(null)}
+              onImported={() => {
+                setRefreshKey((k) => k + 1);
+                setTwitchRefreshKey((k) => k + 1);
+                setAnimeRefreshKey((k) => k + 1);
+              }}
+            />
+          </Suspense>
+        )}
       </div>
     </TopicsProvider>
   );

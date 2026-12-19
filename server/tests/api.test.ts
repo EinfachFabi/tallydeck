@@ -27,16 +27,18 @@ const fetchText: FetchText = async (url) => {
 };
 
 beforeEach(async () => {
+  const daysAgoIso = (days: number) => new Date(Date.now() - days * DAY_MS).toISOString();
+  const daysAgoRfc = (days: number) => new Date(Date.now() - days * DAY_MS).toUTCString();
   routes = {
     'https://www.youtube.com/@fireship': YOUTUBE_CHANNEL_HTML,
     [YT_FEED]: youtubeFeedXml([
-      { id: 'vid00000001', title: 'Video 1', published: '2026-11-15T10:00:00Z' },
-      { id: 'vid00000002', title: 'Video 2', published: '2026-11-16T10:00:00Z' },
-      { id: 'short000001', title: 'Short 1', published: '2026-11-17T10:00:00Z', short: true },
+      { id: 'vid00000001', title: 'Video 1', published: daysAgoIso(3) },
+      { id: 'vid00000002', title: 'Video 2', published: daysAgoIso(2) },
+      { id: 'short000001', title: 'Short 1', published: daysAgoIso(1), short: true },
     ]),
     [RSS_FEED]: rssFeedXml([
-      { guid: 'a1', title: 'Article 1', date: 'Mon, 16 Nov 2026 08:00:00 GMT' },
-      { guid: 'a2', title: 'Article 2', date: 'Tue, 17 Nov 2026 08:00:00 GMT' },
+      { guid: 'a1', title: 'Article 1', date: daysAgoRfc(2) },
+      { guid: 'a2', title: 'Article 2', date: daysAgoRfc(1) },
     ]),
   };
   db = openDatabase(':memory:');
@@ -120,11 +122,12 @@ test('sync adds only new items and keeps completion state (deduplication)', asyn
   await app.inject({ method: 'PATCH', url: `/api/items/${watched.id}`, payload: { completed: true } });
 
   // Same feed again + one new video
+  const daysAgoIso = (days: number) => new Date(Date.now() - days * DAY_MS).toISOString();
   routes[YT_FEED] = youtubeFeedXml([
-    { id: 'vid00000001', title: 'Video 1', published: '2026-11-15T10:00:00Z' },
-    { id: 'vid00000002', title: 'Video 2', published: '2026-11-16T10:00:00Z' },
-    { id: 'short000001', title: 'Short 1', published: '2026-11-17T10:00:00Z', short: true },
-    { id: 'vid00000003', title: 'Brand new video', published: '2026-11-18T10:00:00Z' },
+    { id: 'vid00000001', title: 'Video 1', published: daysAgoIso(3) },
+    { id: 'vid00000002', title: 'Video 2', published: daysAgoIso(2) },
+    { id: 'short000001', title: 'Short 1', published: daysAgoIso(1), short: true },
+    { id: 'vid00000003', title: 'Brand new video', published: new Date().toISOString() },
   ]);
   const sync = await app.inject({ method: 'POST', url: '/api/feeds/sync', payload: { type: 'youtube' } });
   assert.equal(sync.statusCode, 200);

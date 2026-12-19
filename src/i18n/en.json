@@ -364,7 +364,13 @@
       "dockerUpdateHint": "Containers are not updated automatically. Pull the latest image and restart the container:",
       "dockerComposeLabel": "Or with Docker Compose:",
       "copy": "Copy",
-      "copied": "Copied"
+      "copied": "Copied",
+      "telemetryTitle": "Outbound network activity",
+      "telemetryWindow": "Last 24h",
+      "telemetryRequests": "Requests",
+      "telemetryNotModified": "304 Cache Hit",
+      "telemetryBytes": "Downloaded",
+      "telemetryErrors": "Errors"
     },
     "resetDefaults": "Reset to defaults",
     "close": "Close"

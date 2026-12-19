@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import type { Feed, FeedType, Item, ItemsResponse } from '../types';
 import { api, UNCATEGORIZED_TOKEN } from '../api';
@@ -10,9 +10,11 @@ import { useLocalStorage } from '../utils/useLocalStorage';
 import { StatsBar } from '../components/StatsBar';
 import { FilterBar } from '../components/FilterBar';
 import { SplitFeedTables } from '../components/SplitFeedTables';
-import { FavouritesModal } from '../components/FavouritesModal';
 
-const AUTO_REFRESH_MS = 60_000;
+const FavouritesModal = lazy(() =>
+  import('../components/FavouritesModal').then((m) => ({ default: m.FavouritesModal })),
+);
+
 const COMPLETED_PAGE = 100;
 
 interface DashboardPageProps {
@@ -68,13 +70,11 @@ export function DashboardPage({ type, refreshKey, onManageFeeds }: DashboardPage
     void load();
   }, [load, refreshKey]);
 
-  // Periodic refresh + refresh when the tab becomes visible again.
+  // Refresh when the browser tab becomes visible again (live updates arrive via SSE).
   useEffect(() => {
-    const interval = setInterval(load, AUTO_REFRESH_MS);
     const onVisible = () => document.visibilityState === 'visible' && void load();
     document.addEventListener('visibilitychange', onVisible);
     return () => {
-      clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [load]);
@@ -260,14 +260,18 @@ export function DashboardPage({ type, refreshKey, onManageFeeds }: DashboardPage
         searching={Boolean(query)}
       />
 
-      <FavouritesModal
-        open={favouritesOpen}
-        type={type}
-        items={data?.starred ?? []}
-        onMarkDone={(item) => void toggle(item, true)}
-        onUnstar={(item) => void toggleStar(item, false)}
-        onClose={() => setFavouritesOpen(false)}
-      />
+      {favouritesOpen && (
+        <Suspense fallback={null}>
+          <FavouritesModal
+            open={favouritesOpen}
+            type={type}
+            items={data?.starred ?? []}
+            onMarkDone={(item) => void toggle(item, true)}
+            onUnstar={(item) => void toggleStar(item, false)}
+            onClose={() => setFavouritesOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

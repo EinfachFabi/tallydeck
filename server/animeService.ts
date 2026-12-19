@@ -1,5 +1,8 @@
 import type { DatabaseSync } from './db.ts';
 import { AppError, errorMessage } from './errors.ts';
+import { decodeHtmlEntities, stripHtmlToText } from './htmlTokenizer.ts';
+import { parseRetryAfterMs } from './http.ts';
+import type { EventBus } from './events.ts';
 import * as repo from './repository.ts';
 
 /**
@@ -116,6 +119,7 @@ export interface AnimeServiceOptions {
   defaultPollIntervalMinutes?: number;
   libreTranslateUrl?: string;
   logger?: AnimeLogger;
+  eventBus?: EventBus;
 }
 
 const MEDIA_FIELDS = `
@@ -203,46 +207,14 @@ interface PageResponse<K extends string, T> {
   errors?: { message?: string; status?: number }[];
 }
 
-const HTML_ENTITIES: Record<string, string> = {
-  '&amp;': '&',
-  '&lt;': '<',
-  '&gt;': '>',
-  '&quot;': '"',
-  '&#39;': "'",
-  '&apos;': "'",
-  '&nbsp;': ' ',
-};
-
-function decodeEntities(input: string): string {
-  return input
-    .replace(/&(amp|lt|gt|quot|#39|apos|nbsp);/gi, (m) => HTML_ENTITIES[m.toLowerCase()] ?? m)
-    .replace(/&#(\d+);/g, (_m, code) => {
-      const n = Number(code);
-      return Number.isFinite(n) && n > 0 ? String.fromCodePoint(n) : '';
-    })
-    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
-      const n = Number.parseInt(hex, 16);
-      return Number.isFinite(n) && n > 0 ? String.fromCodePoint(n) : '';
-    });
-}
-
 /**
- * Strips residual HTML / AniList markdown from synopsis strings and normalizes line breaks
- * into clean plain-text paragraphs so the UI can safely render them without dangerouslySetInnerHTML.
+ * Strips residual HTML / AniList markdown from synopsis strings using the HTML tokenizer
+ * (no HTML regexes) and normalizes line breaks into clean plain-text paragraphs.
  */
 export function cleanAnimeDescription(raw: string | null | undefined): string | null {
   if (!raw || typeof raw !== 'string') return null;
-  const text = decodeEntities(
-    raw
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<\/p>/gi, '\n\n')
-      .replace(/<[^>]+>/g, '')
-      .replace(/~!.+?!~/gs, ''), // strip AniList spoiler blocks
-  )
-    .replace(/\r\n?/g, '\n')
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  const withoutSpoilers = raw.replace(/~!.+?!~/gs, '');
+  const text = stripHtmlToText(withoutSpoilers, true);
   return text.length > 0 ? text : null;
 }
 
@@ -413,11 +385,15 @@ interface UpcomingCacheEntry {
   fetchedAt: number;
 }
 
+const ANIME_UPCOMING_CACHE_KEY = 'anime:upcoming_v1';
+const ANIME_LAST_SCHEDULE_CACHE_KEY = 'anime:last_schedule_v1';
+
 export function createAnimeService(options: AnimeServiceOptions = {}) {
   const db = options.db;
   const fetchImpl = options.fetchImpl ?? fetch;
   const now = options.now ?? Date.now;
   const logger = options.logger;
+  const eventBus = options.eventBus;
   const libreTranslateUrl = options.libreTranslateUrl?.replace(/\/+$/, '');
 
   let currentPollIntervalMinutes: repo.AnimePollIntervalMinutes = repo.normalizeAnimePollInterval(
@@ -436,11 +412,32 @@ export function createAnimeService(options: AnimeServiceOptions = {}) {
   let schedulerActive = false;
   let schedulerTimer: ReturnType<typeof setInterval> | null = null;
 
+  // Hydrate persisted Anime caches from SQLite so restarts serve instant warm responses.
+  if (db) {
+    const savedSchedule = repo.getServiceCache<ScheduleCacheEntry & { key: string }>(db, ANIME_LAST_SCHEDULE_CACHE_KEY);
+    if (savedSchedule?.value?.key && savedSchedule.value.value) {
+      lastScheduleKey = savedSchedule.value.key;
+      scheduleCache.set(savedSchedule.value.key, {
+        startSec: savedSchedule.value.startSec,
+        endSec: savedSchedule.value.endSec,
+        value: savedSchedule.value.value,
+        fetchedAt: savedSchedule.value.fetchedAt,
+      });
+      lastSyncedAt = Math.max(lastSyncedAt ?? 0, savedSchedule.value.fetchedAt);
+    }
+    const savedUpcoming = repo.getServiceCache<UpcomingCacheEntry>(db, ANIME_UPCOMING_CACHE_KEY);
+    if (savedUpcoming?.value?.value) {
+      upcomingCache = savedUpcoming.value;
+      lastSyncedAt = Math.max(lastSyncedAt ?? 0, savedUpcoming.value.fetchedAt);
+    }
+  }
+
   function ttlMs(): number {
     return currentPollIntervalMinutes * 60_000;
   }
 
   async function query<T>(gql: string, variables: Record<string, unknown>): Promise<T> {
+    const started = now();
     let res: Response;
     try {
       res = await fetchImpl(ANILIST_ENDPOINT, {
@@ -450,21 +447,94 @@ export function createAnimeService(options: AnimeServiceOptions = {}) {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (err) {
+      if (db) {
+        repo.recordFetchTelemetry(db, {
+          service: 'anime',
+          host: 'graphql.anilist.co',
+          url: ANILIST_ENDPOINT,
+          status: null,
+          notModified: false,
+          bytesIn: 0,
+          durationMs: Math.max(0, now() - started),
+          error: errorMessage(err),
+          createdAt: now(),
+        });
+      }
       throw new AppError('anime_fetch_failed', 502, `Could not reach AniList: ${errorMessage(err)}`);
     }
+
+    const rawText = await res.text().catch(() => '');
+    const bytesIn = Buffer.byteLength(rawText, 'utf8');
+    const durationMs = Math.max(0, now() - started);
+
     if (res.status === 429) {
-      const retry = res.headers.get('retry-after');
+      const retry = res.headers?.get?.('retry-after');
+      const retryMs = parseRetryAfterMs(retry, now());
+      if (db) {
+        repo.recordFetchTelemetry(db, {
+          service: 'anime',
+          host: 'graphql.anilist.co',
+          url: ANILIST_ENDPOINT,
+          status: 429,
+          notModified: false,
+          bytesIn,
+          durationMs,
+          error: `HTTP 429${retry ? ` (retry-after: ${retry})` : ''}`,
+          createdAt: now(),
+        });
+      }
       throw new AppError(
         'anime_rate_limited',
         503,
-        `AniList rate limit reached${retry ? `, retry in ${retry}s` : ''}.`,
+        `AniList rate limit reached${retryMs ? `, retry in ${Math.ceil(retryMs / 1000)}s` : retry ? `, retry in ${retry}s` : ''}.`,
       );
     }
-    const body = (await res.json().catch(() => null)) as (T & { errors?: { message?: string }[] }) | null;
+
+    let body: (T & { errors?: { message?: string }[] }) | null = null;
+    try {
+      body = rawText ? (JSON.parse(rawText) as T & { errors?: { message?: string }[] }) : null;
+    } catch {
+      body = null;
+    }
+
     if (!res.ok || !body || (body.errors && body.errors.length > 0)) {
       const msg = body?.errors?.[0]?.message ?? `HTTP ${res.status}`;
+      if (db) {
+        repo.recordFetchTelemetry(db, {
+          service: 'anime',
+          host: 'graphql.anilist.co',
+          url: ANILIST_ENDPOINT,
+          status: res.status,
+          notModified: false,
+          bytesIn,
+          durationMs,
+          error: msg,
+          createdAt: now(),
+        });
+      }
       throw new AppError('anime_fetch_failed', 502, `AniList request failed: ${msg}`);
     }
+
+    if (db) {
+      repo.recordFetchTelemetry(db, {
+        service: 'anime',
+        host: 'graphql.anilist.co',
+        url: ANILIST_ENDPOINT,
+        status: res.status,
+        notModified: false,
+        bytesIn,
+        durationMs,
+        createdAt: now(),
+      });
+    }
+
+    // Pace paginated requests gently if AniList signals we are nearing its rate limit.
+    const remainingRaw = res.headers?.get?.('x-ratelimit-remaining');
+    const remaining = remainingRaw !== null && remainingRaw !== undefined ? Number(remainingRaw) : Number.NaN;
+    if (Number.isFinite(remaining) && remaining <= 5 && remaining >= 0) {
+      await new Promise((r) => setTimeout(r, 1_000));
+    }
+
     return body;
   }
 
@@ -539,7 +609,11 @@ export function createAnimeService(options: AnimeServiceOptions = {}) {
     }
     const value = await once(`schedule:${key}`, async () => {
       const res = await fetchSchedule(start, end);
-      scheduleCache.set(key, { startSec: start, endSec: end, value: res, fetchedAt: res.fetchedAt });
+      const entry: ScheduleCacheEntry = { startSec: start, endSec: end, value: res, fetchedAt: res.fetchedAt };
+      scheduleCache.set(key, entry);
+      if (db) {
+        repo.setServiceCache(db, ANIME_LAST_SCHEDULE_CACHE_KEY, { key, ...entry }, res.fetchedAt);
+      }
       return res;
     });
     return { ...value, pollIntervalMinutes: currentPollIntervalMinutes };
@@ -552,6 +626,9 @@ export function createAnimeService(options: AnimeServiceOptions = {}) {
     const value = await once('upcoming', async () => {
       const res = await fetchUpcoming();
       upcomingCache = { value: res, fetchedAt: res.fetchedAt };
+      if (db) {
+        repo.setServiceCache(db, ANIME_UPCOMING_CACHE_KEY, upcomingCache, res.fetchedAt);
+      }
       return res;
     });
     return { ...value, pollIntervalMinutes: currentPollIntervalMinutes };
@@ -560,33 +637,80 @@ export function createAnimeService(options: AnimeServiceOptions = {}) {
   async function translateViaLibre(text: string, target: 'de'): Promise<string | null> {
     if (!libreTranslateUrl) return null;
     const endpoint = libreTranslateUrl.endsWith('/translate') ? libreTranslateUrl : `${libreTranslateUrl}/translate`;
+    const started = now();
+    let host = 'libretranslate';
+    try {
+      host = new URL(endpoint).hostname.toLowerCase();
+    } catch {
+      /* ignore */
+    }
     const res = await fetchImpl(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ q: text, source: 'en', target, format: 'text' }),
       signal: AbortSignal.timeout(TRANSLATE_TIMEOUT_MS),
     });
+    const rawText = await res.text().catch(() => '');
+    if (db) {
+      repo.recordFetchTelemetry(db, {
+        service: 'translate',
+        host,
+        url: endpoint,
+        status: res.status,
+        notModified: false,
+        bytesIn: Buffer.byteLength(rawText, 'utf8'),
+        durationMs: Math.max(0, now() - started),
+        error: res.ok ? null : `HTTP ${res.status}`,
+        createdAt: now(),
+      });
+    }
     if (!res.ok) return null;
-    const data = (await res.json().catch(() => null)) as { translatedText?: unknown } | null;
+    let data: { translatedText?: unknown } | null = null;
+    try {
+      data = rawText ? (JSON.parse(rawText) as { translatedText?: unknown }) : null;
+    } catch {
+      data = null;
+    }
     const out = typeof data?.translatedText === 'string' ? data.translatedText.trim() : '';
     return out || null;
   }
 
   async function translateChunkMyMemory(chunk: string, target: 'de'): Promise<string | null> {
     const url = `${MYMEMORY_ENDPOINT}?q=${encodeURIComponent(chunk)}&langpair=${encodeURIComponent(`en|${target}`)}`;
+    const started = now();
     const res = await fetchImpl(url, {
       headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(TRANSLATE_TIMEOUT_MS),
     });
+    const rawText = await res.text().catch(() => '');
+    if (db) {
+      repo.recordFetchTelemetry(db, {
+        service: 'translate',
+        host: 'api.mymemory.translated.net',
+        url: MYMEMORY_ENDPOINT,
+        status: res.status,
+        notModified: false,
+        bytesIn: Buffer.byteLength(rawText, 'utf8'),
+        durationMs: Math.max(0, now() - started),
+        error: res.ok ? null : `HTTP ${res.status}`,
+        createdAt: now(),
+      });
+    }
     if (!res.ok) return null;
-    const body = (await res.json().catch(() => null)) as {
+    interface MyMemoryBody {
       responseStatus?: number | string;
       quotaFinished?: boolean;
       responseData?: { translatedText?: unknown };
-    } | null;
+    }
+    let body: MyMemoryBody | null = null;
+    try {
+      body = rawText ? (JSON.parse(rawText) as MyMemoryBody) : null;
+    } catch {
+      body = null;
+    }
     if (!body || body.quotaFinished || Number(body.responseStatus) !== 200) return null;
     const raw = typeof body.responseData?.translatedText === 'string' ? body.responseData.translatedText : '';
-    const cleaned = decodeEntities(raw).trim();
+    const cleaned = decodeHtmlEntities(raw).trim();
     if (!cleaned || /^MYMEMORY WARNING/i.test(cleaned) || /^QUERY LENGTH LIMIT/i.test(cleaned)) {
       return null;
     }
@@ -691,14 +815,20 @@ export function createAnimeService(options: AnimeServiceOptions = {}) {
   /** Refreshes warm cache entries in the background (avoids hitting AniList when nobody uses the Anime tab). */
   async function refreshWarmCaches(): Promise<void> {
     try {
+      let refreshed = false;
       if (lastScheduleKey) {
         const entry = scheduleCache.get(lastScheduleKey);
         if (entry) {
           await getSchedule(entry.startSec, entry.endSec, true);
+          refreshed = true;
         }
       }
       if (upcomingCache) {
         await getUpcoming(true);
+        refreshed = true;
+      }
+      if (refreshed) {
+        eventBus?.emit('anime', { fetchedAt: lastSyncedAt });
       }
     } catch (err) {
       logger?.warn(`Anime background sync failed: ${errorMessage(err)}`);

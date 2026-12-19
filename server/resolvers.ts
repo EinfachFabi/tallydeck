@@ -1,6 +1,7 @@
 import type { FetchText } from './http.ts';
 import { AppError } from './errors.ts';
 import { looksLikeFeed } from './feedParser.ts';
+import { extractAlternateFeedLinks, extractMetaContent } from './htmlTokenizer.ts';
 
 const CHANNEL_ID_RE = /^UC[\w-]{22}$/;
 const YT_FEED_BASE = 'https://www.youtube.com/feeds/videos.xml';
@@ -15,25 +16,6 @@ export interface ResolvedYouTube {
 
 export function youtubeFeedUrl(channelId: string): string {
   return `${YT_FEED_BASE}?channel_id=${channelId}`;
-}
-
-function decodeHtml(text: string): string {
-  return text
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&#x27;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>');
-}
-
-function metaContent(html: string, property: string): string | null {
-  const re = new RegExp(
-    `<meta[^>]+(?:property|name|itemprop)=["']${property}["'][^>]*content=["']([^"']+)["']|<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name|itemprop)=["']${property}["']`,
-    'i',
-  );
-  const m = html.match(re);
-  const value = m?.[1] ?? m?.[2];
-  return value ? decodeHtml(value) : null;
 }
 
 /** Extracts the canonical channel id (UC...) from a YouTube channel or video page. */
@@ -118,8 +100,8 @@ export async function resolveYouTubeFeed(input: string, fetchText: FetchText): P
     );
   }
 
-  const ogTitle = html ? metaContent(html, 'og:title') : null;
-  const avatar = html ? metaContent(html, 'og:image') : null;
+  const ogTitle = html ? extractMetaContent(html, 'og:title') : null;
+  const avatar = html ? extractMetaContent(html, 'og:image') : null;
   // On video pages og:image is the video thumbnail, not the channel avatar.
   const isVideoPage = /^\/(watch|shorts\/|live\/)/.test(url.pathname) || host === 'youtu.be';
 
@@ -132,22 +114,9 @@ export async function resolveYouTubeFeed(input: string, fetchText: FetchText): P
   };
 }
 
-/** Finds <link rel="alternate" type="application/rss+xml|atom+xml"> feeds in an HTML page. */
+/** Finds <link rel="alternate" type="application/rss+xml|atom+xml|feed+json"> feeds in an HTML page. */
 export function discoverFeedLinks(html: string, baseUrl: string): string[] {
-  const links: string[] = [];
-  const tagRe = /<link\b[^>]*>/gi;
-  for (const tag of html.match(tagRe) ?? []) {
-    if (!/rel=["']?alternate/i.test(tag)) continue;
-    if (!/type=["']?application\/(rss|atom|feed)\+xml/i.test(tag)) continue;
-    const href = tag.match(/href=["']([^"']+)["']/i)?.[1];
-    if (!href) continue;
-    try {
-      links.push(new URL(decodeHtml(href), baseUrl).toString());
-    } catch {
-      /* ignore invalid */
-    }
-  }
-  return [...new Set(links)];
+  return extractAlternateFeedLinks(html, baseUrl);
 }
 
 export interface ResolvedRss {
@@ -156,10 +125,10 @@ export interface ResolvedRss {
   sourceUrl: string;
 }
 
-const COMMON_FEED_PATHS = ['/feed', '/rss', '/rss.xml', '/feed.xml', '/atom.xml', '/index.xml', '/feed/'];
+const COMMON_FEED_PATHS = ['/feed', '/rss', '/rss.xml', '/feed.xml', '/atom.xml', '/index.xml', '/feed.json', '/feed/'];
 
 /**
- * Resolves a feed URL or website URL to an RSS/Atom feed.
+ * Resolves a feed URL or website URL to an RSS, Atom, or JSON Feed.
  * Website URLs are handled via <link rel="alternate"> autodiscovery and common feed paths.
  */
 export async function resolveRssFeed(input: string, fetchText: FetchText): Promise<ResolvedRss> {

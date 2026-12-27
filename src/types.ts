@@ -94,6 +94,8 @@ export interface ServerSettings {
   pollIntervalMinutes: PollIntervalMinutes;
   twitchPollIntervalMinutes: TwitchPollIntervalMinutes;
   animePollIntervalMinutes: AnimePollIntervalMinutes;
+  /** 1–7 */
+  cinemaSyncIntervalDays: number;
   autoArchiveEnabled: boolean;
   autoArchiveDays: number;
 }
@@ -256,6 +258,52 @@ export interface AnimeUpcomingResponse {
   /** AniList is unavailable; this is the last saved data. */
   stale: boolean;
   pollIntervalMinutes: AnimePollIntervalMinutes;
+}
+
+// ---------- Cinema ----------
+
+export type CinemaSource = 'wikidata' | 'tmdb';
+
+export interface Movie {
+  id: string;
+  title: string;
+  poster: string | null;
+  genres: string[];
+  /** YYYY-MM-DD */
+  releaseDate: string;
+  rating: number | null;
+  popularity: number;
+}
+
+export interface MovieDetail extends Omit<Movie, 'releaseDate' | 'popularity'> {
+  backdrop: string | null;
+  description: string | null;
+  runtimeMinutes: number | null;
+  directors: string[];
+  cast: string[];
+  trailerUrl: string | null;
+  url: string;
+  releases: { country: string | null; date: string }[];
+}
+
+export interface CinemaListResponse {
+  source: CinemaSource;
+  region: string | null;
+  movies: Movie[];
+  today: string;
+  fetchedAt: number;
+  /** The last refresh failed; this is older saved data. */
+  stale: boolean;
+  /** TMDB rejected the configured key, so Wikidata is used instead. */
+  keyRejected: boolean;
+}
+
+export interface CinemaConfig {
+  source: CinemaSource;
+  /** Where the TMDB key comes from; the key itself is never sent to the browser. */
+  tmdbKey: 'env' | 'settings' | null;
+  /** TMDB rejected the configured key, so Wikidata is used instead. */
+  keyRejected: boolean;
 }
 
 export interface AnimeTranslationResponse {

@@ -8,6 +8,7 @@ import { createEventBus } from './events.ts';
 import { createFeedService } from './feedService.ts';
 import { createTwitchService } from './twitchService.ts';
 import { createAnimeService } from './animeService.ts';
+import { createCinemaService } from './cinemaService.ts';
 import * as repo from './repository.ts';
 import { defaultFetchText } from './http.ts';
 import { buildApp } from './app.ts';
@@ -55,11 +56,14 @@ async function main() {
     eventBus,
   });
 
+  const cinemaService = createCinemaService({ db, tmdbApiKey: config.tmdbApiKey, logger, eventBus });
+
   app = await buildApp({
     db,
     feedService,
     twitchService,
     animeService,
+    cinemaService,
     eventBus,
     staticDir: findStaticDir(),
     pollIntervalMinutes: config.pollIntervalMinutes,
@@ -84,6 +88,7 @@ async function main() {
   const stopScheduler = feedService.startScheduler(config.pollIntervalMinutes);
   const stopTwitchScheduler = twitchService.startScheduler(config.twitchPollIntervalMinutes);
   const stopAnimeScheduler = animeService.startScheduler(initialAnimeInterval);
+  const stopCinemaScheduler = cinemaService.startScheduler();
   const activePoll = feedService.getSyncState().pollIntervalMinutes;
   const twitchState = twitchService.getSyncState();
   const animeState = animeService.getSyncState();
@@ -99,6 +104,7 @@ async function main() {
     stopScheduler();
     stopTwitchScheduler();
     stopAnimeScheduler();
+    stopCinemaScheduler();
     await app?.close();
     db.close();
     process.exit(0);

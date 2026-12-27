@@ -3,6 +3,8 @@ import type {
   AnimeTranslationResponse,
   AnimeUpcomingResponse,
   AuthStatus,
+  CinemaConfig,
+  CinemaListResponse,
   CompleteAllResult,
   Feed,
   FeedType,
@@ -10,6 +12,7 @@ import type {
   Health,
   Item,
   ItemsResponse,
+  MovieDetail,
   OpmlImportResult,
   RestoreBackupResult,
   ServerSettings,
@@ -181,6 +184,18 @@ export const api = {
 
   getAnimeUpcoming: (force = false) =>
     request<AnimeUpcomingResponse>('GET', `/api/anime/upcoming?${qs({ force: force || undefined })}`),
+
+  /** region is a two-letter country code; empty = worldwide. */
+  getMovies: (region: string, force = false) =>
+    request<CinemaListResponse>('GET', `/api/cinema?${qs({ region, force: force || undefined })}`),
+
+  getMovie: (id: string) => request<MovieDetail>('GET', `/api/cinema/movies/${encodeURIComponent(id)}`),
+
+  getCinemaConfig: () => request<CinemaConfig>('GET', '/api/cinema/config'),
+
+  setTmdbKey: (key: string) => request<CinemaConfig>('PUT', '/api/cinema/tmdb-key', { key }),
+
+  removeTmdbKey: () => request<CinemaConfig>('DELETE', '/api/cinema/tmdb-key'),
 
   translateAnimeSynopsis: (mediaId: number, lang: 'de' | 'en', text: string) =>
     request<AnimeTranslationResponse>('POST', '/api/anime/translate', { mediaId, lang, text }),

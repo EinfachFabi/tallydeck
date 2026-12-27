@@ -1,8 +1,8 @@
 import type { ComponentType } from 'react';
-import { Rss, Tv } from 'lucide-react';
+import { Clapperboard, Rss, Tv } from 'lucide-react';
 import { YouTubeIcon } from './components/YouTubeIcon';
 import { TwitchIcon } from './components/TwitchIcon';
-import { AnimeLogo, RssLogo, TwitchLogo, YouTubeLogo } from './components/BrandLogos';
+import { AnimeLogo, CinemaLogo, RssLogo, TwitchLogo, YouTubeLogo } from './components/BrandLogos';
 
 export interface NavItem {
   id: string;
@@ -58,5 +58,14 @@ export const NAV_ITEMS: NavItem[] = [
     brandLogo: AnimeLogo,
     externalUrl: 'https://anilist.co',
     externalLabelKey: 'topbar.openAnilist',
+  },
+  {
+    id: 'cinema',
+    path: '/cinema',
+    labelKey: 'nav.cinema',
+    icon: Clapperboard,
+    brandLogo: CinemaLogo,
+    externalUrl: 'https://www.themoviedb.org',
+    externalLabelKey: 'topbar.openTmdb',
   },
 ];

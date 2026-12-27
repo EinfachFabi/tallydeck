@@ -52,6 +52,8 @@ export const config = {
   /** Optional Twitch Helix API credentials; if unset, TallyDeck uses the public Web-GQL endpoint. */
   twitchClientId: process.env.TWITCH_CLIENT_ID?.trim() || undefined,
   twitchClientSecret: process.env.TWITCH_CLIENT_SECRET?.trim() || undefined,
+  /** Optional TMDB key for the Cinema tab; overrides the key saved in the settings. */
+  tmdbApiKey: process.env.TMDB_API_KEY?.trim() || undefined,
   twitchPollIntervalMinutes: Math.max(intFromEnv('TWITCH_POLL_INTERVAL_MINUTES', 15), 15),
   animePollIntervalMinutes: intFromEnv('ANIME_POLL_INTERVAL_MINUTES', 60) === 30 ? 30 : 60,
   /** Optional self-hosted LibreTranslate endpoint (e.g. http://libretranslate:5000); defaults to public MyMemory API. */

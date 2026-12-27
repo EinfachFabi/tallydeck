@@ -20,14 +20,16 @@
     "lastSync": "Zuletzt aktualisiert {time}",
     "neverSynced": "Noch nicht aktualisiert",
     "syncDone": "{count} neu",
-    "anime": "Anime"
+    "anime": "Anime",
+    "cinema": "Cinema"
   },
   "topbar": {
     "language": "Sprache",
     "github": "TallyDeck auf GitHub öffnen",
     "openYoutube": "YouTube in neuem Tab öffnen",
     "openTwitch": "Twitch in neuem Tab öffnen",
-    "openAnilist": "AniList in neuem Tab öffnen"
+    "openAnilist": "AniList in neuem Tab öffnen",
+    "openTmdb": "TMDB in neuem Tab öffnen"
   },
   "pages": {
     "youtube": {
@@ -45,6 +47,10 @@
     "anime": {
       "title": "Anime-Kalender",
       "subtitle": "Neue Folgen dieser Woche und kommende Anime"
+    },
+    "cinema": {
+      "title": "Cinema",
+      "subtitle": "Neue und kommende Kinofilme weltweit"
     }
   },
   "youtube": {
@@ -272,7 +278,8 @@
       "feeds": "Inbox & Limits",
       "sync": "Sync & Cleanup",
       "backup": "Backups & OPML",
-      "info": "Info"
+      "info": "Info",
+      "api": "API"
     },
     "appearanceTitle": "Darstellung & Ansicht",
     "modeLabel": "Farbmodus",
@@ -308,6 +315,10 @@
     "twitchPollIntervalHint": "Wie oft TallyDeck den Live-Status deiner Twitch-Kanäle im Hintergrund prüft (mind. 15 Min.).",
     "animePollIntervalLabel": "Anime-Sync-Intervall",
     "animePollIntervalHint": "Wie oft TallyDeck den Anime-Kalender und kommende Anime bei AniList aktualisiert (30 oder 60 Min.).",
+    "cinemaSyncIntervalLabel": "Cinema-Sync-Intervall",
+    "cinemaSyncIntervalHint": "Wie oft TallyDeck Filme und Starttermine aktualisiert (1 bis 7 Tage).",
+    "everyDay": "Jeden Tag",
+    "everyDays": "Alle {days} Tage",
     "autoArchiveLabel": "Auto-Cleanup für alte ungelesene Einträge",
     "autoArchiveHint": "Sehr alte ungelesene Videos und Artikel (älter als X Tage) automatisch aus der Inbox archivieren. Neuere Einträge bleiben in der Inbox und archivierte Einträge zählen nicht zur Gesehen/Gelesen-Statistik.",
     "autoArchiveToggle": "Ungelesene Einträge automatisch archivieren, wenn älter als",
@@ -376,7 +387,23 @@
       "telemetryErrors": "Fehler"
     },
     "resetDefaults": "Auf Standard zurücksetzen",
-    "close": "Schließen"
+    "close": "Schließen",
+    "api": {
+      "title": "API-Keys",
+      "hint": "Optionale Keys für externe Dienste. TallyDeck funktioniert auch ohne sie.",
+      "keyLabel": "TMDB-API-Key (optional)",
+      "keySet": "Key gespeichert",
+      "managedByServer": "Der Key ist auf dem Server mit TMDB_API_KEY gesetzt und kann hier nicht geändert werden.",
+      "placeholder": "API-Key oder Lesezugriffs-Token",
+      "replacePlaceholder": "Neuen Key eingeben, um den gespeicherten zu ersetzen",
+      "save": "Testen & speichern",
+      "saved": "Der Key funktioniert und wurde gespeichert.",
+      "removed": "Key entfernt. Der Cinema-Tab nutzt jetzt Wikidata.",
+      "getKey": "Kostenlosen Key bei TMDB holen",
+      "privacy": "Der Key wird nur auf dem Server gespeichert. Er wird nie an den Browser zurückgeschickt und ist nicht im Backup enthalten.",
+      "tmdbHint": "Der Cinema-Tab funktioniert ohne Key. Mit einem kostenlosen TMDB-Key sind Starttermine für einzelne Länder vollständiger.",
+      "keyRejected": "Von TMDB abgelehnt"
+    }
   },
   "common": {
     "all": "Alle",
@@ -441,12 +468,78 @@
     "ssrf_blocked": "Diese Adresse liegt in einem privaten Netzwerk und ist blockiert. Die Server-Einstellung ALLOW_PRIVATE_FEEDS=true erlaubt sie.",
     "unauthorized": "Bitte melde dich erneut an.",
     "invalid_credentials": "Falsches Passwort.",
-    "login_rate_limited": "Zu viele Fehlversuche. Bitte versuche es in ein paar Minuten erneut."
+    "login_rate_limited": "Zu viele Fehlversuche. Bitte versuche es in ein paar Minuten erneut.",
+    "cinema_fetch_failed": "Die Filmdaten konnten gerade nicht geladen werden. Bitte versuche es später erneut.",
+    "movie_not_found": "Film nicht gefunden.",
+    "tmdb_key_invalid": "TMDB akzeptiert diesen Key nicht. Bitte prüfe ihn.",
+    "tmdb_key_managed": "Der TMDB-Key ist auf dem Server gesetzt und kann hier nicht geändert werden."
   },
   "auth": {
     "hint": "Bitte melde dich an.",
     "password": "Passwort",
     "signIn": "Anmelden",
     "signOut": "Abmelden"
+  },
+  "cinema": {
+    "tabsLabel": "Ansicht",
+    "tabNow": "Im Kino",
+    "tabUpcoming": "Demnächst",
+    "searchPlaceholder": "Filme suchen…",
+    "regionLabel": "Land",
+    "regionHint": "Starttermine für dieses Land. Weltweit zeigt den ersten Start überhaupt.",
+    "worldwide": "Weltweit",
+    "genreLabel": "Genre",
+    "allGenres": "Alle Genres",
+    "sortLabel": "Sortierung",
+    "sortDate": "Nach Starttermin",
+    "sortPopularity": "Beliebteste",
+    "sortRating": "Beste Bewertung",
+    "refresh": "Aktualisieren",
+    "ratingTitle": "Bewertung von maximal 10",
+    "firstLoad": "Filme werden geladen. Beim ersten Mal kann das bis zu einer Minute dauern.",
+    "empty": "Keine Filme gefunden",
+    "emptyHint": "Versuche ein anderes Land, Genre oder eine andere Suche.",
+    "staleData": "Die Filmdaten konnten nicht aktualisiert werden. Angezeigt werden gespeicherte Daten ({time}).",
+    "incompleteRegion": "Starttermine für einzelne Länder sind ohne TMDB-Key oft unvollständig.",
+    "addKey": "Kostenlosen Key in den Einstellungen hinterlegen",
+    "attributionWikidata": "Starttermine von Wikidata, Poster und Details von Cinemeta.",
+    "attributionTmdb": "Dieses Produkt nutzt die TMDB-API, wird aber von TMDB weder unterstützt noch zertifiziert.",
+    "detail": {
+      "runtime": "Laufzeit",
+      "minutes": "{minutes} Min.",
+      "director": "Regie",
+      "cast": "Besetzung",
+      "releases": "Starttermine",
+      "noCountry": "Ohne Länderangabe",
+      "noDescription": "Noch keine Beschreibung verfügbar.",
+      "trailer": "Trailer",
+      "openOn": "Auf {site} öffnen"
+    },
+    "genres": {
+      "Action": "Action",
+      "Adventure": "Abenteuer",
+      "Animation": "Animation",
+      "Biography": "Biografie",
+      "Comedy": "Komödie",
+      "Crime": "Krimi",
+      "Documentary": "Dokumentarfilm",
+      "Drama": "Drama",
+      "Family": "Familie",
+      "Fantasy": "Fantasy",
+      "History": "Historie",
+      "Horror": "Horror",
+      "Music": "Musik",
+      "Musical": "Musical",
+      "Mystery": "Mystery",
+      "Romance": "Romanze",
+      "Sci-Fi": "Sci-Fi",
+      "Science Fiction": "Science-Fiction",
+      "Sport": "Sport",
+      "Thriller": "Thriller",
+      "War": "Krieg",
+      "Western": "Western"
+    },
+    "keyRejected": "TMDB hat den API-Key abgelehnt. Vorerst wird Wikidata genutzt.",
+    "checkKey": "Key prüfen"
   }
 }

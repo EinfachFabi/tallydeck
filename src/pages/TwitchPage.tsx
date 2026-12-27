@@ -7,7 +7,6 @@ import {
   LoaderCircle,
   Plus,
   Radio,
-  RefreshCw,
   Search,
   Trash2,
   Users,
@@ -15,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { TwitchStream, TwitchStreamsResponse } from '../types';
 import { api } from '../api';
+import { SyncButton } from '../components/SyncButton';
 import { useI18n } from '../i18n/I18nContext';
 import { cn, errorText, formatNumber, formatRelative } from '../utils/format';
 import { useLocalStorage } from '../utils/useLocalStorage';
@@ -333,17 +333,12 @@ export function TwitchPage({ refreshKey }: TwitchPageProps) {
             </button>
 
             {/* Manual refresh button */}
-            <button
-              type="button"
+            <SyncButton
+              label={t('twitch.refresh')}
+              tooltip={`${t('twitch.refresh')} · ${lastSyncLabel}`}
+              busy={syncing}
               onClick={() => void handleManualSync()}
-              disabled={syncing}
-              title={`${t('twitch.refresh')} · ${lastSyncLabel}`}
-              aria-label={t('twitch.refresh')}
-              className="flex h-10 shrink-0 items-center gap-2 rounded-lg border border-line bg-canvas px-3 text-sm font-medium text-muted transition-colors hover:border-muted/60 hover:text-fg disabled:opacity-50"
-            >
-              <RefreshCw className={cn('h-4 w-4', syncing && 'animate-spin text-accent')} />
-              <span className="hidden md:inline text-xs">{lastSyncLabel}</span>
-            </button>
+            />
 
             {/* Add channel */}
             <button

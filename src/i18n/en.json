@@ -20,14 +20,16 @@
     "lastSync": "Last sync {time}",
     "neverSynced": "Not synced yet",
     "syncDone": "{count} new",
-    "anime": "Anime"
+    "anime": "Anime",
+    "cinema": "Cinema"
   },
   "topbar": {
     "language": "Language",
     "github": "View TallyDeck on GitHub",
     "openYoutube": "Open YouTube in new tab",
     "openTwitch": "Open Twitch in new tab",
-    "openAnilist": "Open AniList in a new tab"
+    "openAnilist": "Open AniList in a new tab",
+    "openTmdb": "Open TMDB in a new tab"
   },
   "pages": {
     "youtube": {
@@ -45,6 +47,10 @@
     "anime": {
       "title": "Anime calendar",
       "subtitle": "This week's new episodes and upcoming anime"
+    },
+    "cinema": {
+      "title": "Cinema",
+      "subtitle": "New and upcoming movies worldwide"
     }
   },
   "youtube": {
@@ -272,7 +278,8 @@
       "feeds": "Inbox & Limits",
       "sync": "Sync & Cleanup",
       "backup": "Backups & OPML",
-      "info": "Info"
+      "info": "Info",
+      "api": "API"
     },
     "appearanceTitle": "Appearance & Layout",
     "modeLabel": "Color Mode",
@@ -308,6 +315,10 @@
     "twitchPollIntervalHint": "How often TallyDeck checks the live status of your Twitch channels in the background (min. 15 min).",
     "animePollIntervalLabel": "Anime sync interval",
     "animePollIntervalHint": "How often TallyDeck refreshes the anime schedule and upcoming list from AniList (30 or 60 min).",
+    "cinemaSyncIntervalLabel": "Cinema sync interval",
+    "cinemaSyncIntervalHint": "How often TallyDeck refreshes movies and release dates (1 to 7 days).",
+    "everyDay": "Every day",
+    "everyDays": "Every {days} days",
     "autoArchiveLabel": "Auto-cleanup old unread items",
     "autoArchiveHint": "Automatically archive unread items older than X days so your inbox stays clean (newer items stay in your inbox; archived items do not count toward watched/read stats).",
     "autoArchiveToggle": "Automatically archive unread items older than",
@@ -376,7 +387,23 @@
       "telemetryErrors": "Errors"
     },
     "resetDefaults": "Reset to defaults",
-    "close": "Close"
+    "close": "Close",
+    "api": {
+      "title": "API keys",
+      "hint": "Optional keys for external services. TallyDeck also works without them.",
+      "keyLabel": "TMDB API key (optional)",
+      "keySet": "Key saved",
+      "managedByServer": "The key is set on the server with TMDB_API_KEY and cannot be changed here.",
+      "placeholder": "API key or read access token",
+      "replacePlaceholder": "Enter a new key to replace the saved one",
+      "save": "Test & save",
+      "saved": "The key works and has been saved.",
+      "removed": "Key removed. The Cinema tab now uses Wikidata.",
+      "getKey": "Get a free key from TMDB",
+      "privacy": "The key is stored on the server only. It is never sent back to the browser and is not part of backups.",
+      "tmdbHint": "The Cinema tab works without a key. With a free TMDB key, release dates for single countries are more complete.",
+      "keyRejected": "Key rejected by TMDB"
+    }
   },
   "common": {
     "all": "All",
@@ -441,12 +468,78 @@
     "ssrf_blocked": "This address is in a private network and is blocked. The server setting ALLOW_PRIVATE_FEEDS=true allows it.",
     "unauthorized": "Please sign in again.",
     "invalid_credentials": "Wrong password.",
-    "login_rate_limited": "Too many failed attempts. Please try again in a few minutes."
+    "login_rate_limited": "Too many failed attempts. Please try again in a few minutes.",
+    "cinema_fetch_failed": "Movie data could not be loaded right now. Please try again later.",
+    "movie_not_found": "Movie not found.",
+    "tmdb_key_invalid": "TMDB does not accept this key. Please check it.",
+    "tmdb_key_managed": "The TMDB key is set on the server and cannot be changed here."
   },
   "auth": {
     "hint": "Please sign in to continue.",
     "password": "Password",
     "signIn": "Sign in",
     "signOut": "Sign out"
+  },
+  "cinema": {
+    "tabsLabel": "View",
+    "tabNow": "In cinemas",
+    "tabUpcoming": "Upcoming",
+    "searchPlaceholder": "Search movies…",
+    "regionLabel": "Country",
+    "regionHint": "Release dates for this country. Worldwide shows the first release anywhere.",
+    "worldwide": "Worldwide",
+    "genreLabel": "Genre",
+    "allGenres": "All genres",
+    "sortLabel": "Sort",
+    "sortDate": "By release date",
+    "sortPopularity": "Most popular",
+    "sortRating": "Highest rated",
+    "refresh": "Refresh",
+    "ratingTitle": "Rating out of 10",
+    "firstLoad": "Loading movies. The first time can take up to a minute.",
+    "empty": "No movies found",
+    "emptyHint": "Try another country, genre, or search.",
+    "staleData": "Movie data could not be updated. Showing saved data from {time}.",
+    "incompleteRegion": "Release dates for single countries are often incomplete without a TMDB key.",
+    "addKey": "Add a free key in the settings",
+    "attributionWikidata": "Release dates from Wikidata, posters and details from Cinemeta.",
+    "attributionTmdb": "This product uses the TMDB API but is not endorsed or certified by TMDB.",
+    "detail": {
+      "runtime": "Runtime",
+      "minutes": "{minutes} min",
+      "director": "Director",
+      "cast": "Cast",
+      "releases": "Release dates",
+      "noCountry": "Country not specified",
+      "noDescription": "No description available yet.",
+      "trailer": "Trailer",
+      "openOn": "Open on {site}"
+    },
+    "genres": {
+      "Action": "Action",
+      "Adventure": "Adventure",
+      "Animation": "Animation",
+      "Biography": "Biography",
+      "Comedy": "Comedy",
+      "Crime": "Crime",
+      "Documentary": "Documentary",
+      "Drama": "Drama",
+      "Family": "Family",
+      "Fantasy": "Fantasy",
+      "History": "History",
+      "Horror": "Horror",
+      "Music": "Music",
+      "Musical": "Musical",
+      "Mystery": "Mystery",
+      "Romance": "Romance",
+      "Sci-Fi": "Sci-Fi",
+      "Science Fiction": "Science Fiction",
+      "Sport": "Sport",
+      "Thriller": "Thriller",
+      "War": "War",
+      "Western": "Western"
+    },
+    "keyRejected": "TMDB rejected the API key. Wikidata is used for now.",
+    "checkKey": "Check key"
   }
 }

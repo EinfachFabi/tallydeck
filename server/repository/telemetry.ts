@@ -1,7 +1,7 @@
 import type { DatabaseSync } from '../db.ts';
 import { num, type Row } from './shared.ts';
 
-export type TelemetryService = 'rss' | 'youtube' | 'twitch' | 'anime' | 'translate' | 'version';
+export type TelemetryService = 'rss' | 'youtube' | 'twitch' | 'anime' | 'cinema' | 'translate' | 'version';
 
 export interface FetchTelemetryRecord {
   service: TelemetryService;

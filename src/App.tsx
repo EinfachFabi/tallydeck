@@ -11,6 +11,7 @@ import { useLocalStorage } from './utils/useLocalStorage';
 
 const TwitchPage = lazy(() => import('./pages/TwitchPage').then((m) => ({ default: m.TwitchPage })));
 const AnimePage = lazy(() => import('./pages/AnimePage').then((m) => ({ default: m.AnimePage })));
+const CinemaPage = lazy(() => import('./pages/CinemaPage').then((m) => ({ default: m.CinemaPage })));
 const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
 
 const FALLBACK_HEALTH_POLL_MS = 60_000;
@@ -37,6 +38,7 @@ export default function App() {
   const [itemsKey, setItemsKey] = useState(0);
   const [twitchRefreshKey, setTwitchRefreshKey] = useState(0);
   const [animeRefreshKey, setAnimeRefreshKey] = useState(0);
+  const [cinemaRefreshKey, setCinemaRefreshKey] = useState(0);
   const knownSyncAt = useRef<number | null>(null);
   const knownTwitchSyncAt = useRef<number | null>(null);
   const knownAnimeSyncAt = useRef<number | null>(null);
@@ -101,6 +103,7 @@ export default function App() {
     es.addEventListener('settings', () => setRefreshKey((k) => k + 1));
     es.addEventListener('twitch', () => setTwitchRefreshKey((k) => k + 1));
     es.addEventListener('anime', () => setAnimeRefreshKey((k) => k + 1));
+    es.addEventListener('cinema', () => setCinemaRefreshKey((k) => k + 1));
     es.onerror = () => {
       startFallback();
     };
@@ -168,6 +171,10 @@ export default function App() {
                 />
                 <Route path="/twitch" element={<TwitchPage refreshKey={twitchRefreshKey} />} />
                 <Route path="/anime" element={<AnimePage refreshKey={animeRefreshKey} />} />
+                <Route
+                  path="/cinema"
+                  element={<CinemaPage refreshKey={cinemaRefreshKey} onOpenSettings={() => setSettingsTab('api')} />}
+                />
                 <Route path="*" element={<Navigate to="/rss" replace />} />
               </Routes>
             </Suspense>

@@ -12,10 +12,29 @@ export type TwitchPollIntervalMinutes = (typeof VALID_TWITCH_POLL_INTERVALS)[num
 export const VALID_ANIME_POLL_INTERVALS = [30, 60] as const;
 export type AnimePollIntervalMinutes = (typeof VALID_ANIME_POLL_INTERVALS)[number];
 
+export const MIN_CINEMA_SYNC_DAYS = 1;
+export const MAX_CINEMA_SYNC_DAYS = 7;
+
+export const isCinemaSyncDays = (n: number): boolean =>
+  Number.isInteger(n) && n >= MIN_CINEMA_SYNC_DAYS && n <= MAX_CINEMA_SYNC_DAYS;
+
+const TMDB_KEY_SETTING = 'tmdbApiKey';
+
+/** Kept out of ServerSettingsDto on purpose, so it never reaches the browser or a backup file. */
+export function getTmdbApiKey(db: DatabaseSync): string | null {
+  return getSettingValue(db, TMDB_KEY_SETTING) || null;
+}
+
+export function setTmdbApiKey(db: DatabaseSync, key: string | null): void {
+  setSettingValue(db, TMDB_KEY_SETTING, key ?? '');
+}
+
 export interface ServerSettingsDto {
   pollIntervalMinutes: PollIntervalMinutes;
   twitchPollIntervalMinutes: TwitchPollIntervalMinutes;
   animePollIntervalMinutes: AnimePollIntervalMinutes;
+  /** 1–7 */
+  cinemaSyncIntervalDays: number;
   autoArchiveEnabled: boolean;
   autoArchiveDays: number;
 }
@@ -74,6 +93,8 @@ export function getServerSettings(
     rawAnimePoll !== null
       ? normalizeAnimePollInterval(rawAnimePoll, normalizeAnimePollInterval(defaultAnimePollInterval, 60))
       : normalizeAnimePollInterval(defaultAnimePollInterval, 60);
+  const cinemaDays = Number(getSettingValue(db, 'cinemaSyncIntervalDays'));
+  const cinemaSyncIntervalDays = isCinemaSyncDays(cinemaDays) ? cinemaDays : MIN_CINEMA_SYNC_DAYS;
   const autoArchiveEnabled = rawAutoEnabled === 'true' || rawAutoEnabled === '1';
   const parsedDays = Number(rawAutoDays);
   const autoArchiveDays = Number.isFinite(parsedDays) && parsedDays >= 1 ? Math.min(Math.round(parsedDays), 365) : 30;
@@ -82,6 +103,7 @@ export function getServerSettings(
     pollIntervalMinutes,
     twitchPollIntervalMinutes,
     animePollIntervalMinutes,
+    cinemaSyncIntervalDays,
     autoArchiveEnabled,
     autoArchiveDays,
   };
@@ -108,6 +130,9 @@ export function updateServerSettings(
       patch.animePollIntervalMinutes !== undefined
         ? normalizeAnimePollInterval(patch.animePollIntervalMinutes, current.animePollIntervalMinutes)
         : current.animePollIntervalMinutes,
+    cinemaSyncIntervalDays: isCinemaSyncDays(Number(patch.cinemaSyncIntervalDays))
+      ? Number(patch.cinemaSyncIntervalDays)
+      : current.cinemaSyncIntervalDays,
     autoArchiveEnabled:
       typeof patch.autoArchiveEnabled === 'boolean' ? patch.autoArchiveEnabled : current.autoArchiveEnabled,
     autoArchiveDays:
@@ -119,6 +144,7 @@ export function updateServerSettings(
   setSettingValue(db, 'pollIntervalMinutes', String(next.pollIntervalMinutes));
   setSettingValue(db, 'twitchPollIntervalMinutes', String(next.twitchPollIntervalMinutes));
   setSettingValue(db, 'animePollIntervalMinutes', String(next.animePollIntervalMinutes));
+  setSettingValue(db, 'cinemaSyncIntervalDays', String(next.cinemaSyncIntervalDays));
   setSettingValue(db, 'autoArchiveEnabled', next.autoArchiveEnabled ? 'true' : 'false');
   setSettingValue(db, 'autoArchiveDays', String(next.autoArchiveDays));
   return next;

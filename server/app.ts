@@ -15,6 +15,7 @@ import { config } from './config.ts';
 import { createVersionService, type VersionService } from './versionService.ts';
 import { createTwitchService, type TwitchService } from './twitchService.ts';
 import { createAnimeService, type AnimeService } from './animeService.ts';
+import { createCinemaService, type CinemaService } from './cinemaService.ts';
 import { createEventBus, type EventBus } from './events.ts';
 import { createAuthService, sessionCookie } from './auth.ts';
 
@@ -37,6 +38,7 @@ const ETAG_PREFIXES = [
   '/api/twitch/streams',
   '/api/anime/schedule',
   '/api/anime/upcoming',
+  '/api/cinema',
   '/api/telemetry',
 ];
 
@@ -64,6 +66,7 @@ export interface AppOptions {
   feedService: FeedService;
   twitchService?: TwitchService;
   animeService?: AnimeService;
+  cinemaService?: CinemaService;
   eventBus?: EventBus;
   staticDir?: string;
   pollIntervalMinutes?: number;
@@ -146,6 +149,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       libreTranslateUrl: config.libreTranslateUrl,
       eventBus,
     });
+  const cinemaService = options.cinemaService ?? createCinemaService({ db, tmdbApiKey: config.tmdbApiKey, eventBus });
   const versionService =
     options.versionService ??
     createVersionService({ current: config.appVersion, repo: config.updateRepo, enabled: false });
@@ -344,6 +348,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       }
       patch.animePollIntervalMinutes = n as repo.AnimePollIntervalMinutes;
     }
+    if (body.cinemaSyncIntervalDays !== undefined) {
+      const days = Number(body.cinemaSyncIntervalDays);
+      if (!repo.isCinemaSyncDays(days)) {
+        throw new AppError('bad_request', 400, 'cinemaSyncIntervalDays must be a whole number between 1 and 7.');
+      }
+      patch.cinemaSyncIntervalDays = days;
+    }
     if (body.autoArchiveEnabled !== undefined) {
       if (typeof body.autoArchiveEnabled !== 'boolean') {
         throw new AppError('bad_request', 400, 'autoArchiveEnabled must be a boolean.');
@@ -368,6 +379,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     feedService.setPollInterval(settings.pollIntervalMinutes);
     twitchService.setPollInterval(settings.twitchPollIntervalMinutes);
     animeService.setPollInterval(settings.animePollIntervalMinutes);
+    if (patch.cinemaSyncIntervalDays !== undefined) cinemaService.syncIfDue();
     const archived = settings.autoArchiveEnabled ? repo.archiveOldUncompleted(db, settings.autoArchiveDays) : 0;
     lastAutoArchiveRunAt = Date.now();
     eventBus.emit('settings', { archived });
@@ -637,6 +649,30 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     const text = typeof body.text === 'string' ? body.text : '';
     return animeService.translateDescription(mediaId, lang, text);
   });
+
+  // ---------- Cinema (Wikidata + Cinemeta, or TMDB) ----------
+
+  app.get('/api/cinema', async (request) => {
+    const query = (request.query ?? {}) as Record<string, unknown>;
+    const region = optionalString(query.region)?.toUpperCase() ?? null;
+    if (region !== null && !/^[A-Z]{2}$/.test(region)) {
+      throw new AppError('bad_request', 400, 'Parameter "region" must be a two-letter country code.');
+    }
+    return cinemaService.getMovies(region, parseBool(query.force));
+  });
+
+  app.get('/api/cinema/movies/:id', async (request) =>
+    cinemaService.getMovie(String((request.params as Record<string, unknown>).id)),
+  );
+
+  app.get('/api/cinema/config', async () => cinemaService.getConfig());
+
+  app.put('/api/cinema/tmdb-key', async (request) => {
+    const { key } = (request.body ?? {}) as Record<string, unknown>;
+    return cinemaService.setTmdbKey(typeof key === 'string' ? key : '');
+  });
+
+  app.delete('/api/cinema/tmdb-key', async () => cinemaService.removeTmdbKey());
 
   app.all('/api/*', async () => {
     throw new AppError('not_found', 404, 'Unknown API endpoint.');

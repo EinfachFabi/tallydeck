@@ -9,7 +9,6 @@ import {
   List,
   LoaderCircle,
   PlayCircle,
-  RefreshCw,
   Search,
   Sparkles,
   Star,
@@ -27,6 +26,7 @@ import {
   type AnimeLanguage,
   type SelectedAnime,
 } from '../components/anime/animeUtils';
+import { SyncButton } from '../components/SyncButton';
 import { useI18n } from '../i18n/I18nContext';
 import { cn, errorText, formatRelative } from '../utils/format';
 import { useLocalStorage } from '../utils/useLocalStorage';
@@ -310,17 +310,7 @@ export function AnimePage({ refreshKey = 0 }: AnimePageProps) {
               </span>
             </label>
 
-            <button
-              type="button"
-              onClick={() => void load(true)}
-              disabled={loading}
-              title={syncTooltip}
-              aria-label={t('anime.refresh')}
-              className="flex h-10 shrink-0 items-center gap-2 rounded-lg border border-line bg-canvas px-3 text-sm font-medium text-muted transition-colors hover:border-muted/60 hover:text-fg disabled:opacity-50"
-            >
-              <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin text-accent')} />
-              <span className="hidden text-xs 2xl:inline">{lastSyncLabel}</span>
-            </button>
+            <SyncButton label={t('anime.refresh')} tooltip={syncTooltip} busy={loading} onClick={() => void load(true)} />
           </div>
 
           {/* Second row: context controls + filters */}

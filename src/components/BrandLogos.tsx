@@ -36,10 +36,10 @@ export function RssLogo({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
       <rect x="1" y="1" width="22" height="22" rx="5" fill="#F26522" />
-      <circle cx="6.8" cy="17.2" r="2.2" fill="#FFFFFF" />
+      <circle cx="7.1" cy="16.9" r="1.9" fill="#FFFFFF" />
       <path
         fill="#FFFFFF"
-        d="M4.6 11.1a8.3 8.3 0 0 1 8.3 8.3H9.8a5.2 5.2 0 0 0-5.2-5.2v-3.1Zm0-5.7a14 14 0 0 1 14 14h-3.1A10.9 10.9 0 0 0 4.6 8.5V5.4Z"
+        d="M5.2 10.3a8.5 8.5 0 0 1 8.5 8.5h-2.6a5.9 5.9 0 0 0-5.9-5.9Zm0-5.1a13.6 13.6 0 0 1 13.6 13.6h-2.6a11 11 0 0 0-11-11Z"
       />
     </svg>
   );
@@ -59,6 +59,18 @@ export function AnimeLogo({ className }: { className?: string }) {
       <path d="M8 1.5 12 4l4-2.5" fill="none" stroke="#7C3AED" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
       <path fill="#FFFFFF" d="M10 8.6v6.8l5.6-3.4L10 8.6Z" />
       <path fill="#FFFFFF" d="m18.6 6.6.45 1.05 1.05.45-1.05.45-.45 1.05-.45-1.05-1.05-.45 1.05-.45.45-1.05Z" />
+    </svg>
+  );
+}
+
+/** Full-color clapperboard logo for the cinema page. */
+export function CinemaLogo({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+      <rect x="1" y="1" width="22" height="22" rx="5" fill="#DC2626" />
+      <rect x="4.5" y="10" width="15" height="9" rx="1.5" fill="#FFFFFF" />
+      <path fill="#FFFFFF" d="m4.3 7.1 14.3-2.6.5 2.7L4.8 9.8Z" />
+      <path fill="#DC2626" d="m7.6 6.5 2 2.4 1.9-.3-2-2.4Zm4.7-.8 2 2.4 1.9-.4-2-2.4Zm-1.8 6.4v4.8l4-2.4Z" />
     </svg>
   );
 }

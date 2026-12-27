@@ -6,6 +6,7 @@ import {
   Database,
   Download,
   Info,
+  KeyRound,
   LayoutList,
   LoaderCircle,
   Moon,
@@ -48,12 +49,13 @@ import {
   type ViewDensity,
 } from '../context/SettingsContext';
 import { cn, errorText } from '../utils/format';
+import { ApiSettings } from './ApiSettings';
 import { InfoTab } from './InfoTab';
 import { ManageFeedsTab } from './ManageFeedsTab';
 import { YouTubeIcon } from './YouTubeIcon';
 import { TwitchIcon } from './TwitchIcon';
 
-export type SettingsTab = 'appearance' | 'manage' | 'feeds' | 'sync' | 'backup' | 'info';
+export type SettingsTab = 'appearance' | 'manage' | 'feeds' | 'sync' | 'api' | 'backup' | 'info';
 
 interface SettingsModalProps {
   open: boolean;
@@ -69,6 +71,7 @@ const INBOX_PRESETS = [25, 50, 100, 200, 500] as const;
 const DAYS_PRESETS = [1, 3, 7, 14, 30] as const;
 const POLL_OPTIONS: readonly PollIntervalMinutes[] = [0, 5, 15, 30, 60];
 const TWITCH_POLL_OPTIONS: readonly TwitchPollIntervalMinutes[] = [15, 30, 60, 120];
+const CINEMA_SYNC_DAYS = [1, 2, 3, 4, 5, 6, 7];
 const ANIME_POLL_OPTIONS: readonly AnimePollIntervalMinutes[] = [30, 60];
 const AUTO_ARCHIVE_PRESETS = [7, 14, 30, 60, 90] as const;
 
@@ -102,6 +105,7 @@ export function SettingsModal({
     pollIntervalMinutes: 15,
     twitchPollIntervalMinutes: 15,
     animePollIntervalMinutes: 60,
+    cinemaSyncIntervalDays: 1,
     autoArchiveEnabled: false,
     autoArchiveDays: 30,
   });
@@ -296,6 +300,7 @@ export function SettingsModal({
     setCompletedDays(DEFAULT_COMPLETED_DAYS);
     void patchServerSettings({
       pollIntervalMinutes: 15,
+      cinemaSyncIntervalDays: 1,
       autoArchiveEnabled: false,
       autoArchiveDays: 30,
     });
@@ -306,6 +311,7 @@ export function SettingsModal({
     { id: 'manage', label: t('settings.tabs.manage'), icon: Tags },
     { id: 'feeds', label: t('settings.tabs.feeds'), icon: SlidersHorizontal },
     { id: 'sync', label: t('settings.tabs.sync'), icon: RefreshCw },
+    { id: 'api', label: t('settings.tabs.api'), icon: KeyRound },
     { id: 'backup', label: t('settings.tabs.backup'), icon: Database },
     {
       id: 'info',
@@ -630,6 +636,8 @@ export function SettingsModal({
             )}
 
             {/* TAB 3: BACKGROUND SYNC & AUTO-CLEANUP */}
+            {activeTab === 'api' && <ApiSettings />}
+
             {activeTab === 'sync' && (
               <div className="space-y-4">
                 <h3 className="text-sm font-semibold uppercase tracking-wide text-muted">
@@ -712,6 +720,29 @@ export function SettingsModal({
                     {ANIME_POLL_OPTIONS.map((minutes) => (
                       <option key={minutes} value={minutes}>
                         {t('settings.pollMinutes', { minutes })}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Cinema Sync Interval Dropdown (1–7 days) */}
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-canvas/60 p-4">
+                  <div className="min-w-0 flex-1">
+                    <label htmlFor="settings-cinema-sync-interval" className="block text-sm font-semibold">
+                      {t('settings.cinemaSyncIntervalLabel')}
+                    </label>
+                    <p className="text-xs text-muted">{t('settings.cinemaSyncIntervalHint')}</p>
+                  </div>
+                  <select
+                    id="settings-cinema-sync-interval"
+                    value={serverSettings.cinemaSyncIntervalDays}
+                    disabled={savingServer}
+                    onChange={(e) => void patchServerSettings({ cinemaSyncIntervalDays: Number(e.target.value) })}
+                    className="w-48 shrink-0 rounded-xl border border-line bg-surface px-3.5 py-2 text-sm font-semibold text-fg focus:border-accent focus:outline-none"
+                  >
+                    {CINEMA_SYNC_DAYS.map((days) => (
+                      <option key={days} value={days}>
+                        {days === 1 ? t('settings.everyDay') : t('settings.everyDays', { days })}
                       </option>
                     ))}
                   </select>

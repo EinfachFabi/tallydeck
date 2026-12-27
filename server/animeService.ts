@@ -24,6 +24,10 @@ const MAX_SCHEDULE_PAGES = 12;
 const UPCOMING_PAGES = 2;
 /** Max allowed schedule window (in seconds) per request. */
 const MAX_RANGE_SECONDS = 15 * 24 * 3600;
+/** Expired schedules are kept as a fallback for AniList outages; the oldest are dropped beyond this. */
+const MAX_CACHED_SCHEDULES = 12;
+/** After a failure, serve stale data directly for this long instead of waiting on AniList every time. */
+const FAILURE_COOLDOWN_MS = 2 * 60_000;
 
 export type AnimeScoreSource = 'self' | 'prequel' | 'source';
 
@@ -90,12 +94,16 @@ export interface AnimeScheduleResponse {
   end: number;
   airings: AnimeAiringDto[];
   fetchedAt: number;
+  /** True when AniList is unavailable and expired cached data is served instead. */
+  stale: boolean;
   pollIntervalMinutes: repo.AnimePollIntervalMinutes;
 }
 
 export interface AnimeUpcomingResponse {
   anime: UpcomingAnimeDto[];
   fetchedAt: number;
+  /** True when AniList is unavailable and expired cached data is served instead. */
+  stale: boolean;
   pollIntervalMinutes: repo.AnimePollIntervalMinutes;
 }
 
@@ -373,15 +381,18 @@ function mapUpcoming(raw: RawMedia): UpcomingAnimeDto {
   };
 }
 
+type CachedSchedule = Omit<AnimeScheduleResponse, 'pollIntervalMinutes' | 'stale'>;
+type CachedUpcoming = Omit<AnimeUpcomingResponse, 'pollIntervalMinutes' | 'stale'>;
+
 interface ScheduleCacheEntry {
   startSec: number;
   endSec: number;
-  value: Omit<AnimeScheduleResponse, 'pollIntervalMinutes'>;
+  value: CachedSchedule;
   fetchedAt: number;
 }
 
 interface UpcomingCacheEntry {
-  value: Omit<AnimeUpcomingResponse, 'pollIntervalMinutes'>;
+  value: CachedUpcoming;
   fetchedAt: number;
 }
 
@@ -406,6 +417,8 @@ export function createAnimeService(options: AnimeServiceOptions = {}) {
   let upcomingCache: UpcomingCacheEntry | null = null;
   const memoryTranslationCache = new Map<string, { source: string; translated: string }>();
   const inFlight = new Map<string, Promise<unknown>>();
+  /** Time of the last failed refresh per request key. */
+  const failedAt = new Map<string, number>();
 
   let lastSyncedAt: number | null = null;
   let syncingCount = 0;
@@ -551,7 +564,7 @@ export function createAnimeService(options: AnimeServiceOptions = {}) {
     return p;
   }
 
-  async function fetchSchedule(start: number, end: number): Promise<Omit<AnimeScheduleResponse, 'pollIntervalMinutes'>> {
+  async function fetchSchedule(start: number, end: number): Promise<CachedSchedule> {
     const airings: AnimeAiringDto[] = [];
     for (let page = 1; page <= MAX_SCHEDULE_PAGES; page++) {
       const body = await query<PageResponse<'airingSchedules', RawAiring>>(SCHEDULE_QUERY, { page, start, end });
@@ -568,7 +581,7 @@ export function createAnimeService(options: AnimeServiceOptions = {}) {
     return { start: start * 1000, end: end * 1000, airings, fetchedAt };
   }
 
-  async function fetchUpcoming(): Promise<Omit<AnimeUpcomingResponse, 'pollIntervalMinutes'>> {
+  async function fetchUpcoming(): Promise<CachedUpcoming> {
     const anime: UpcomingAnimeDto[] = [];
     const seen = new Set<number>();
     for (let page = 1; page <= UPCOMING_PAGES; page++) {
@@ -587,9 +600,32 @@ export function createAnimeService(options: AnimeServiceOptions = {}) {
   }
 
   function pruneScheduleCache(): void {
-    const cutoff = now() - ttlMs();
-    for (const [key, entry] of scheduleCache) {
-      if (entry.fetchedAt <= cutoff) scheduleCache.delete(key);
+    const byAge = [...scheduleCache].sort(([, a], [, b]) => a.fetchedAt - b.fetchedAt);
+    for (const [key] of byAge.slice(0, Math.max(0, byAge.length - MAX_CACHED_SCHEDULES))) {
+      scheduleCache.delete(key);
+      failedAt.delete(`schedule:${key}`);
+    }
+  }
+
+  /** Refreshes a cached value; if AniList fails, falls back to the expired copy marked as stale. */
+  async function refreshOrStale<T>(
+    key: string,
+    cached: T | undefined,
+    force: boolean,
+    refresh: () => Promise<T>,
+  ): Promise<T & { stale: boolean }> {
+    if (cached && !force && now() - (failedAt.get(key) ?? -Infinity) < FAILURE_COOLDOWN_MS) {
+      return { ...cached, stale: true };
+    }
+    try {
+      const value = await once(key, refresh);
+      failedAt.delete(key);
+      return { ...value, stale: false };
+    } catch (err) {
+      if (!cached) throw err;
+      failedAt.set(key, now());
+      logger?.warn(`Serving stale anime data (${key}): ${errorMessage(err)}`);
+      return { ...cached, stale: true };
     }
   }
 
@@ -602,15 +638,15 @@ export function createAnimeService(options: AnimeServiceOptions = {}) {
     }
     const key = `${start}-${end}`;
     lastScheduleKey = key;
-    pruneScheduleCache();
     const cached = scheduleCache.get(key);
     if (cached && !force && now() - cached.fetchedAt < ttlMs()) {
-      return { ...cached.value, pollIntervalMinutes: currentPollIntervalMinutes };
+      return { ...cached.value, stale: false, pollIntervalMinutes: currentPollIntervalMinutes };
     }
-    const value = await once(`schedule:${key}`, async () => {
+    const value = await refreshOrStale(`schedule:${key}`, cached?.value, force, async () => {
       const res = await fetchSchedule(start, end);
       const entry: ScheduleCacheEntry = { startSec: start, endSec: end, value: res, fetchedAt: res.fetchedAt };
       scheduleCache.set(key, entry);
+      pruneScheduleCache();
       if (db) {
         repo.setServiceCache(db, ANIME_LAST_SCHEDULE_CACHE_KEY, { key, ...entry }, res.fetchedAt);
       }
@@ -621,9 +657,9 @@ export function createAnimeService(options: AnimeServiceOptions = {}) {
 
   async function getUpcoming(force = false): Promise<AnimeUpcomingResponse> {
     if (upcomingCache && !force && now() - upcomingCache.fetchedAt < ttlMs()) {
-      return { ...upcomingCache.value, pollIntervalMinutes: currentPollIntervalMinutes };
+      return { ...upcomingCache.value, stale: false, pollIntervalMinutes: currentPollIntervalMinutes };
     }
-    const value = await once('upcoming', async () => {
+    const value = await refreshOrStale('upcoming', upcomingCache?.value, force, async () => {
       const res = await fetchUpcoming();
       upcomingCache = { value: res, fetchedAt: res.fetchedAt };
       if (db) {
@@ -819,13 +855,13 @@ export function createAnimeService(options: AnimeServiceOptions = {}) {
       if (lastScheduleKey) {
         const entry = scheduleCache.get(lastScheduleKey);
         if (entry) {
-          await getSchedule(entry.startSec, entry.endSec, true);
-          refreshed = true;
+          const { stale } = await getSchedule(entry.startSec, entry.endSec, true);
+          refreshed ||= !stale;
         }
       }
       if (upcomingCache) {
-        await getUpcoming(true);
-        refreshed = true;
+        const { stale } = await getUpcoming(true);
+        refreshed ||= !stale;
       }
       if (refreshed) {
         eventBus?.emit('anime', { fetchedAt: lastSyncedAt });

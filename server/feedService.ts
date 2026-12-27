@@ -40,6 +40,8 @@ export interface FeedServiceOptions {
   random?: () => number;
   /** How often the due-queue dispatcher checks SQLite for due feeds (ms). */
   dispatchTickMs?: number;
+  /** Allow feeds on private/loopback addresses (applies to the default HTTP client only). */
+  allowPrivateFeeds?: boolean;
 }
 
 const SYNC_CONCURRENCY = 4;
@@ -200,9 +202,11 @@ export function createFeedService(
 ) {
   const fetchResource: FetchResource =
     options.fetchResource ??
-    (fetchText === defaultFetchText ? defaultFetchResource : wrapFetchTextAsResource(fetchText));
+    (fetchText === defaultFetchText
+      ? (url, opts) => defaultFetchResource(url, { allowPrivateNetwork: options.allowPrivateFeeds ?? false, ...opts })
+      : wrapFetchTextAsResource(fetchText));
   const resolverFetchText: FetchText =
-    fetchText === defaultFetchText && options.fetchResource
+    fetchText === defaultFetchText
       ? async (url) => {
           const r = await fetchResource(url);
           return { text: r.text, finalUrl: r.finalUrl, contentType: r.contentType };
@@ -216,6 +220,10 @@ export function createFeedService(
 
   let lastSyncAt: number | null = null;
   let running: Promise<SyncResult> | null = null;
+  /** What the running sync covers: every feed, one feed type, or only the currently due feeds. */
+  let runningScope: 'all' | 'due' | FeedType = 'due';
+  /** Manual syncs waiting for the running one, keyed by requested scope. */
+  const queued = new Map<'all' | FeedType, Promise<SyncResult>>();
   let schedulerTimer: ReturnType<typeof setInterval> | null = null;
   let startupTimer: ReturnType<typeof setTimeout> | null = null;
   let schedulerActive = false;
@@ -498,9 +506,26 @@ export function createFeedService(
     return result;
   }
 
-  /** Syncs all feeds (optionally of one type). Concurrent calls share the same running sync. */
+  /**
+   * Syncs all feeds (optionally of one type). Joins the running sync if that already covers the
+   * request; otherwise the request runs right after it (identical waiting requests are merged).
+   */
   async function syncAll(type?: FeedType): Promise<SyncResult> {
-    if (running) return running;
+    const scope = type ?? 'all';
+    if (running) {
+      if (runningScope === 'all' || runningScope === scope) return running;
+      const waiting = queued.get(scope);
+      if (waiting) return waiting;
+      const next = running
+        .catch(() => undefined)
+        .then(() => {
+          queued.delete(scope);
+          return syncAll(type);
+        });
+      queued.set(scope, next);
+      return next;
+    }
+    runningScope = scope;
     running = (async () => {
       try {
         const result = await runSync(repo.getAllFeeds(db, type), true);
@@ -526,6 +551,7 @@ export function createFeedService(
     if (due.length === 0) {
       return { added: 0, feeds: 0, notModified: 0, errors: [], finishedAt: now() };
     }
+    runningScope = 'due';
     running = (async () => {
       try {
         const result = await runSync(due, false);

@@ -41,6 +41,10 @@ export const config = {
   dbPath: process.env.DB_PATH ?? resolve(process.cwd(), 'data', 'tallydeck.db'),
   pollIntervalMinutes: intFromEnv('POLL_INTERVAL_MINUTES', 15),
   staticDir: process.env.STATIC_DIR,
+  /** Optional login: when set, the UI and API require this password. */
+  authPassword: process.env.AUTH_PASSWORD || undefined,
+  /** Allows feeds from private/loopback addresses (e.g. services in the home network). Off by default (SSRF guard). */
+  allowPrivateFeeds: boolFromEnv('ALLOW_PRIVATE_FEEDS', false),
   appVersion: readAppVersion(),
   /** Set UPDATE_CHECK=false to disable the GHCR package / GitHub tag version check (no outgoing request). */
   updateCheck: boolFromEnv('UPDATE_CHECK', true),

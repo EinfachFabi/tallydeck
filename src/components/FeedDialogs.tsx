@@ -66,7 +66,9 @@ export function FeedAvatar({
 /** Closes nested dialogs on Escape without also closing a surrounding modal (e.g. the settings). */
 function useEscape(onEscape: () => void, enabled = true) {
   const ref = useRef(onEscape);
-  ref.current = onEscape;
+  useEffect(() => {
+    ref.current = onEscape;
+  });
   useEffect(() => {
     if (!enabled) return;
     const onKey = (e: KeyboardEvent) => {

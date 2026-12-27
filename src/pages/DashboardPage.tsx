@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
-import type { Feed, FeedType, Item, ItemsResponse } from '../types';
+import { AlertTriangle, CheckCheck, Undo2, X } from 'lucide-react';
+import type { CompleteAllResult, Feed, FeedType, Item, ItemsResponse } from '../types';
 import { api, UNCATEGORIZED_TOKEN } from '../api';
 import { useI18n } from '../i18n/I18nContext';
 import { useSettings } from '../context/SettingsContext';
@@ -16,6 +16,8 @@ const FavouritesModal = lazy(() =>
 );
 
 const COMPLETED_PAGE = 100;
+/** How long the undo bar stays visible after "mark all". */
+const UNDO_VISIBLE_MS = 30_000;
 
 interface DashboardPageProps {
   type: FeedType;
@@ -38,6 +40,7 @@ export function DashboardPage({ type, refreshKey, onManageFeeds }: DashboardPage
   const [syncing, setSyncing] = useState(false);
   const [favouritesOpen, setFavouritesOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lastCompleteAll, setLastCompleteAll] = useState<CompleteAllResult | null>(null);
   const requestId = useRef(0);
 
   const effectiveHideShorts = type === 'youtube' && hideShorts;
@@ -159,20 +162,45 @@ export function DashboardPage({ type, refreshKey, onManageFeeds }: DashboardPage
   );
 
   const completeAll = useCallback(async () => {
-    const count = data?.uncompleted.length ?? 0;
-    if (!count || !window.confirm(t(`${type}.confirmMarkAll`, { count }))) return;
+    const filter = {
+      type,
+      feedId: selectedFeedId,
+      category: selectedCategory,
+      hideShorts: effectiveHideShorts,
+      search: search.trim() || undefined,
+    };
     try {
-      await api.completeAll({
-        type,
-        feedId: selectedFeedId,
-        category: selectedCategory,
-        hideShorts: effectiveHideShorts,
-      });
+      // Ask the server: the inbox only shows up to `inboxLimit` items, but all matching ones get marked.
+      const { count, maxId } = await api.countUnread(filter);
+      if (count > 0) {
+        if (!window.confirm(t(`${type}.confirmMarkAll`, { count }))) return;
+        const result = await api.completeAll({ ...filter, maxId });
+        setLastCompleteAll(result.updated > 0 ? result : null);
+      }
     } catch (err) {
       setError(errorText(err, t));
+      return;
     }
     void load();
-  }, [data, type, selectedFeedId, selectedCategory, effectiveHideShorts, load, t]);
+  }, [type, selectedFeedId, selectedCategory, effectiveHideShorts, search, load, t]);
+
+  const undoCompleteAll = useCallback(async () => {
+    if (!lastCompleteAll) return;
+    try {
+      await api.undoCompleteAll(lastCompleteAll);
+      setLastCompleteAll(null);
+    } catch (err) {
+      setError(errorText(err, t));
+      return;
+    }
+    void load();
+  }, [lastCompleteAll, load, t]);
+
+  useEffect(() => {
+    if (!lastCompleteAll) return;
+    const timer = setTimeout(() => setLastCompleteAll(null), UNDO_VISIBLE_MS);
+    return () => clearTimeout(timer);
+  }, [lastCompleteAll]);
 
   const addFeed = useCallback(
     async (url: string, category: string | null) => {
@@ -239,6 +267,32 @@ export function DashboardPage({ type, refreshKey, onManageFeeds }: DashboardPage
           <span className="flex-1">{error}</span>
           <button type="button" onClick={() => void load()} className="rounded px-2 py-0.5 hover:bg-danger/20">
             {t('common.retry')}
+          </button>
+        </div>
+      )}
+
+      {lastCompleteAll && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-sm"
+        >
+          <CheckCheck className="h-4 w-4 shrink-0 text-success" />
+          <span className="flex-1">{t(`${type}.markedAll`, { count: lastCompleteAll.updated })}</span>
+          <button
+            type="button"
+            onClick={() => void undoCompleteAll()}
+            className="flex items-center gap-1.5 rounded px-2 py-0.5 font-medium text-success hover:bg-success/20"
+          >
+            <Undo2 className="h-4 w-4" />
+            {t('common.undoAll')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setLastCompleteAll(null)}
+            aria-label={t('common.dismiss')}
+            className="rounded p-1 text-muted hover:bg-elevated hover:text-fg"
+          >
+            <X className="h-4 w-4" />
           </button>
         </div>
       )}

@@ -3,7 +3,7 @@ import https from 'node:https';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import net from 'node:net';
 import zlib from 'node:zlib';
-import type { Readable } from 'node:stream';
+import { pipeline, type Readable, type Transform } from 'node:stream';
 import { AppError, errorMessage } from './errors.ts';
 import { config } from './config.ts';
 
@@ -25,7 +25,7 @@ export interface FetchResourceOptions {
   timeoutMs?: number;
   maxBytes?: number;
   maxRedirects?: number;
-  /** Explicitly allow private/loopback IPs (used only for local tests or self-hosted configured endpoints). */
+  /** Explicitly allow private/loopback IPs (local tests, or feeds when ALLOW_PRIVATE_FEEDS is enabled). */
   allowPrivateNetwork?: boolean;
   /** Optional custom DNS resolver (for deterministic SSRF tests). */
   dnsLookupFn?: (hostname: string) => Promise<{ address: string; family: number }[]>;
@@ -444,12 +444,14 @@ function singleHopRequest(
           }
         });
 
-        if (encoding === 'br') {
-          stream = res.pipe(zlib.createBrotliDecompress());
-        } else if (encoding === 'gzip' || encoding === 'x-gzip') {
-          stream = res.pipe(zlib.createGunzip());
-        } else if (encoding === 'deflate') {
-          stream = res.pipe(zlib.createInflate());
+        let decompressor: Transform | null = null;
+        if (encoding === 'br') decompressor = zlib.createBrotliDecompress();
+        else if (encoding === 'gzip' || encoding === 'x-gzip') decompressor = zlib.createGunzip();
+        else if (encoding === 'deflate') decompressor = zlib.createInflate();
+        if (decompressor) {
+          // pipeline() (unlike pipe()) forwards a dropped connection to the decompressor, whose
+          // 'error' handler below then settles the promise instead of leaving it pending forever.
+          stream = pipeline(res, decompressor, () => {});
         }
 
         const chunks: Buffer[] = [];

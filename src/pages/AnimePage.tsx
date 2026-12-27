@@ -1,14 +1,10 @@
-import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
-  Clock,
-  ExternalLink,
-  Film,
   Globe,
-  Languages,
   LayoutGrid,
   List,
   LoaderCircle,
@@ -17,19 +13,21 @@ import {
   Search,
   Sparkles,
   Star,
-  Tv,
   X,
 } from 'lucide-react';
-import type {
-  AnimeAiring,
-  AnimeLink,
-  AnimeMedia,
-  AnimeScheduleResponse,
-  AnimeUpcomingResponse,
-  UpcomingAnime,
-} from '../types';
+import type { AnimeAiring, AnimeMedia, AnimeScheduleResponse, AnimeUpcomingResponse, UpcomingAnime } from '../types';
 import { api } from '../api';
-import { useI18n, type TFunction } from '../i18n/I18nContext';
+import { Chip, EmptyState, Segmented } from '../components/anime/AnimeBits';
+import { EpisodeCard, UpcomingCard } from '../components/anime/AnimeCards';
+import { AnimeDetailModal } from '../components/anime/AnimeDetailModal';
+import {
+  formatStarValue,
+  hasLanguageStream,
+  matchesSearch,
+  type AnimeLanguage,
+  type SelectedAnime,
+} from '../components/anime/animeUtils';
+import { useI18n } from '../i18n/I18nContext';
 import { cn, errorText, formatRelative } from '../utils/format';
 import { useLocalStorage } from '../utils/useLocalStorage';
 import {
@@ -48,9 +46,6 @@ type EpisodesSort = 'time' | 'rating';
 type UpcomingSort = 'popularity' | 'rating' | 'date';
 type MinScoreFilter = 0 | 60 | 70 | 80 | 85;
 
-/** Language the user watches anime in: decides title language + which streaming offers count. */
-export type AnimeLanguage = 'ja' | 'de' | 'en';
-
 export interface AnimePageProps {
   /** Incremented when the server finishes a background Anime sync or settings update. */
   refreshKey?: number;
@@ -62,8 +57,6 @@ const ANIME_LANGUAGES: { code: AnimeLanguage; label: string }[] = [
   { code: 'en', label: 'EN' },
 ];
 
-const ANILIST_LANGUAGE: Record<AnimeLanguage, string> = { ja: 'Japanese', de: 'German', en: 'English' };
-
 const MIN_SCORE_OPTIONS: { score: MinScoreFilter; stars: number }[] = [
   { score: 0, stars: 0 },
   { score: 60, stars: 3.0 },
@@ -71,738 +64,6 @@ const MIN_SCORE_OPTIONS: { score: MinScoreFilter; stars: number }[] = [
   { score: 80, stars: 4.0 },
   { score: 85, stars: 4.3 },
 ];
-
-function displayTitle(media: AnimeMedia, lang: AnimeLanguage): string {
-  const { romaji, english, native } = media.title;
-  if (lang === 'ja') return native || romaji || english || '?';
-  return english || romaji || native || '?';
-}
-
-/** Secondary title shown under the main one (romaji, unless it is identical). */
-function secondaryTitle(media: AnimeMedia, lang: AnimeLanguage): string | null {
-  const main = displayTitle(media, lang);
-  const romaji = media.title.romaji;
-  return romaji && romaji !== main ? romaji : null;
-}
-
-/** Streaming offers in the chosen language (links without a language are treated as universal). */
-function linksForLanguage(media: AnimeMedia, lang: AnimeLanguage): AnimeLink[] {
-  const wanted = ANILIST_LANGUAGE[lang];
-  const seen = new Set<string>();
-  return media.streamingLinks.filter((l) => {
-    if (l.language && l.language !== wanted) return false;
-    if (seen.has(l.site)) return false;
-    seen.add(l.site);
-    return true;
-  });
-}
-
-/** True if there is a legal stream in the chosen language or a multi-language one (AniList often omits the language). */
-function hasLanguageStream(media: AnimeMedia, lang: AnimeLanguage): boolean {
-  return linksForLanguage(media, lang).length > 0;
-}
-
-function matchesSearch(media: AnimeMedia, query: string): boolean {
-  if (!query) return true;
-  const { romaji, english, native } = media.title;
-  return [romaji, english, native, media.studio].some((v) => v?.toLowerCase().includes(query));
-}
-
-function lookupLabel(prefix: string, code: string | null, t: TFunction): string | null {
-  if (!code) return null;
-  const key = `${prefix}.${code}`;
-  const translated = t(key);
-  return translated === key ? code.replace(/_/g, ' ') : translated;
-}
-
-function translateGenre(genre: string, t: TFunction): string {
-  const key = `anime.genres.${genre}`;
-  const translated = t(key);
-  return translated === key ? genre : translated;
-}
-
-function formatStarValue(stars: number, locale: string): string {
-  return new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(stars);
-}
-
-function scoreTooltip(media: AnimeMedia, locale: string, t: TFunction): string | undefined {
-  if (media.averageScore === null) return undefined;
-  const stars = formatStarValue(media.averageScore / 20, locale);
-  const base = `${stars} / 5 ★ (${media.averageScore}%)`;
-  if (media.scoreSource === 'prequel') return `${base} · ${t('anime.scoreSource.prequel')}`;
-  if (media.scoreSource === 'source') return `${base} · ${t('anime.scoreSource.source')}`;
-  return base;
-}
-
-function formatStartDateLabel(
-  media: AnimeMedia,
-  firstAiringAt: number | null | undefined,
-  dateLocale: string,
-  tz: string,
-  t: TFunction,
-): string {
-  if (firstAiringAt) {
-    return new Intl.DateTimeFormat(dateLocale, {
-      timeZone: tz,
-      weekday: 'short',
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(firstAiringAt);
-  }
-  const { year, month, day } = media.startDate;
-  if (year && month && day) {
-    return new Intl.DateTimeFormat(dateLocale, {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      timeZone: 'UTC',
-    }).format(Date.UTC(year, month - 1, day));
-  }
-  if (year && month) {
-    return new Intl.DateTimeFormat(dateLocale, { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(
-      Date.UTC(year, month - 1, 1),
-    );
-  }
-  if (media.season && media.seasonYear) {
-    return `${t(`anime.seasons.${media.season}`)} ${media.seasonYear}`;
-  }
-  if (year) return String(year);
-  return t('anime.dateTba');
-}
-
-function Cover({ media, className }: { media: AnimeMedia; className?: string }) {
-  const [failed, setFailed] = useState(false);
-  if (!media.coverImage || failed) {
-    return (
-      <div
-        className={cn('flex shrink-0 items-center justify-center rounded-md bg-elevated text-muted/50', className)}
-        style={media.coverColor ? { backgroundColor: `${media.coverColor}33` } : undefined}
-      >
-        <Tv className="h-5 w-5" />
-      </div>
-    );
-  }
-  return (
-    <img
-      src={media.coverImage}
-      alt=""
-      loading="lazy"
-      onError={() => setFailed(true)}
-      className={cn('shrink-0 rounded-md border border-line object-cover', className)}
-    />
-  );
-}
-
-function StarBadge({ media, locale }: { media: AnimeMedia; locale: string }) {
-  const { t } = useI18n();
-  if (media.averageScore === null) return null;
-  const stars = formatStarValue(media.averageScore / 20, locale);
-  return (
-    <span
-      title={scoreTooltip(media, locale, t)}
-      className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-amber-500"
-    >
-      <Star className="h-2.5 w-2.5 fill-current" />
-      {stars}
-    </span>
-  );
-}
-
-/** 5-star visual rating bar with fractional fill for the detail modal. */
-function FiveStarDisplay({ media, locale }: { media: AnimeMedia; locale: string }) {
-  const { t } = useI18n();
-  if (media.averageScore === null) return null;
-  const exactStars = media.averageScore / 20;
-  const starsLabel = formatStarValue(exactStars, locale);
-  const sourceHint =
-    media.scoreSource === 'prequel'
-      ? t('anime.scoreSource.prequel')
-      : media.scoreSource === 'source'
-        ? t('anime.scoreSource.source')
-        : null;
-
-  return (
-    <span
-      title={scoreTooltip(media, locale, t)}
-      className="inline-flex items-center gap-1.5 rounded-md bg-amber-500/15 px-2 py-0.5 text-xs font-semibold tabular-nums text-amber-500"
-    >
-      <span className="inline-flex items-center gap-0.5" aria-hidden="true">
-        {[0, 1, 2, 3, 4].map((i) => {
-          const fillPct = Math.max(0, Math.min(1, exactStars - i)) * 100;
-          return (
-            <span key={i} className="relative inline-block h-3.5 w-3.5">
-              <Star className="h-3.5 w-3.5 text-amber-500/35" />
-              {fillPct > 0 && (
-                <span className="absolute inset-y-0 left-0 overflow-hidden" style={{ width: `${fillPct}%` }}>
-                  <Star className="h-3.5 w-3.5 fill-current text-amber-500" />
-                </span>
-              )}
-            </span>
-          );
-        })}
-      </span>
-      <span>{starsLabel}</span>
-      <span className="text-[11px] font-medium opacity-80">({media.averageScore}%)</span>
-      {sourceHint && <span className="text-[10.5px] font-normal opacity-80">· {sourceHint}</span>}
-    </span>
-  );
-}
-
-function StreamBadges({ links, max = 3 }: { links: AnimeLink[]; max?: number }) {
-  if (links.length === 0) return null;
-  return (
-    <div className="flex flex-wrap gap-1">
-      {links.slice(0, max).map((l) => (
-        <a
-          key={l.site + l.url}
-          href={l.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => e.stopPropagation()}
-          className="inline-flex items-center gap-1 rounded bg-accent/10 px-1.5 py-0.5 text-[10.5px] font-medium text-accent hover:bg-accent/20"
-        >
-          <PlayCircle className="h-3 w-3" />
-          {l.site}
-        </a>
-      ))}
-      {links.length > max && <span className="px-1 text-[10.5px] text-muted">+{links.length - max}</span>}
-    </div>
-  );
-}
-
-function Segmented<T extends string>({
-  value,
-  options,
-  onChange,
-  label,
-}: {
-  value: T;
-  options: { value: T; label: string; icon?: ReactNode; title?: string }[];
-  onChange: (v: T) => void;
-  label: string;
-}) {
-  return (
-    <div role="group" aria-label={label} className="flex h-10 shrink-0 rounded-lg border border-line bg-canvas p-1">
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          title={o.title ?? o.label}
-          aria-pressed={value === o.value}
-          onClick={() => onChange(o.value)}
-          className={cn(
-            'flex items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold transition-colors',
-            value === o.value ? 'bg-accent text-canvas' : 'text-muted hover:text-fg',
-          )}
-        >
-          {o.icon}
-          <span className={o.icon ? 'hidden sm:inline' : undefined}>{o.label}</span>
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={cn(
-        'flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors',
-        active ? 'border-accent bg-accent/15 text-accent' : 'border-line bg-canvas text-muted hover:text-fg',
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
-interface SelectedAnime {
-  media: AnimeMedia;
-  airing?: { episode: number; airingAt: number };
-}
-
-function handleCardClick(e: MouseEvent<HTMLAnchorElement>, onOpen: () => void) {
-  // Preserve standard Ctrl/Cmd/Shift/middle-click behavior to open AniList in a new tab.
-  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-  e.preventDefault();
-  onOpen();
-}
-
-interface EpisodeProps {
-  airing: AnimeAiring;
-  lang: AnimeLanguage;
-  timeFmt: Intl.DateTimeFormat;
-  now: number;
-  isNext: boolean;
-  locale: string;
-  compact?: boolean;
-  onSelect: (selected: SelectedAnime) => void;
-}
-
-function EpisodeCard({ airing, lang, timeFmt, now, isNext, locale, compact, onSelect }: EpisodeProps) {
-  const { t } = useI18n();
-  const m = airing.media;
-  const aired = airing.airingAt <= now;
-  const links = linksForLanguage(m, lang);
-  const sub = secondaryTitle(m, lang);
-  const episodeLabel = m.episodes
-    ? t('anime.episodeOf', { episode: airing.episode, total: m.episodes })
-    : t('anime.episode', { episode: airing.episode });
-
-  return (
-    <a
-      href={m.siteUrl}
-      target="_blank"
-      rel="noopener noreferrer"
-      onClick={(e) => handleCardClick(e, () => onSelect({ media: m, airing: { episode: airing.episode, airingAt: airing.airingAt } }))}
-      className={cn(
-        'group flex cursor-pointer gap-2.5 rounded-lg border bg-surface p-2 transition-colors hover:border-accent/70',
-        isNext ? 'border-accent/70 ring-1 ring-accent/40' : 'border-line',
-        aired && 'opacity-60 hover:opacity-100',
-      )}
-    >
-      <Cover media={m} className={compact ? 'h-15 w-10' : 'h-16.5 w-11'} />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5 text-[11px] font-semibold tabular-nums">
-          <Clock className={cn('h-3 w-3 shrink-0', isNext ? 'text-accent' : 'text-muted')} />
-          <span className={isNext ? 'text-accent' : 'text-fg/80'}>{timeFmt.format(airing.airingAt)}</span>
-          {airing.episode === 1 && (
-            <span className="rounded bg-success/15 px-1 text-[10px] font-bold uppercase text-success">
-              {t('anime.premiere')}
-            </span>
-          )}
-          <span className="ml-auto">
-            <StarBadge media={m} locale={locale} />
-          </span>
-        </div>
-        <div
-          className="mt-0.5 line-clamp-2 text-[13px] font-semibold leading-snug group-hover:text-accent"
-          title={displayTitle(m, lang)}
-        >
-          {displayTitle(m, lang)}
-        </div>
-        {!compact && sub && <div className="truncate text-[11px] text-muted">{sub}</div>}
-        <div className="mt-0.5 text-[11px] text-muted">{episodeLabel}</div>
-        {links.length > 0 && (
-          <div className="mt-1">
-            <StreamBadges links={links} max={compact ? 1 : 3} />
-          </div>
-        )}
-      </div>
-    </a>
-  );
-}
-
-function UpcomingCard({
-  anime,
-  lang,
-  tz,
-  locale,
-  dateLocale,
-  onSelect,
-}: {
-  anime: UpcomingAnime;
-  lang: AnimeLanguage;
-  tz: string;
-  locale: string;
-  /** Locale for dates/times, derived from anime language + time zone. */
-  dateLocale: string;
-  onSelect: (selected: SelectedAnime) => void;
-}) {
-  const { t } = useI18n();
-  const links = linksForLanguage(anime, lang);
-  const sub = secondaryTitle(anime, lang);
-  const dateLabel = formatStartDateLabel(anime, anime.firstAiringAt, dateLocale, tz, t);
-
-  const meta = [
-    lookupLabel('anime.formats', anime.format, t),
-    anime.episodes ? t('anime.episodesCount', { count: anime.episodes }) : null,
-    anime.studio,
-  ].filter(Boolean);
-
-  const translatedGenres = anime.genres.slice(0, 4).map((g) => translateGenre(g, t));
-
-  return (
-    <a
-      href={anime.siteUrl}
-      target="_blank"
-      rel="noopener noreferrer"
-      onClick={(e) =>
-        handleCardClick(e, () =>
-          onSelect({
-            media: anime,
-            airing: anime.firstAiringAt ? { episode: 1, airingAt: anime.firstAiringAt } : undefined,
-          }),
-        )
-      }
-      className="group flex cursor-pointer gap-3 rounded-xl border border-line bg-surface p-3 transition-colors hover:border-accent/70"
-    >
-      <Cover media={anime} className="h-30 w-20" />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex items-start justify-between gap-2">
-          <div className="line-clamp-2 text-sm font-semibold leading-snug group-hover:text-accent" title={displayTitle(anime, lang)}>
-            {displayTitle(anime, lang)}
-          </div>
-          <StarBadge media={anime} locale={locale} />
-        </div>
-        {sub && <div className="truncate text-xs text-muted">{sub}</div>}
-        <div className="mt-1.5 flex items-center gap-1.5 text-xs font-medium">
-          <CalendarDays className="h-3.5 w-3.5 shrink-0 text-accent" />
-          <span className="truncate">{dateLabel}</span>
-        </div>
-        {meta.length > 0 && <div className="mt-1 truncate text-[11px] text-muted">{meta.join(' · ')}</div>}
-        {translatedGenres.length > 0 && (
-          <div className="mt-1 truncate text-[11px] text-muted/80">{translatedGenres.join(', ')}</div>
-        )}
-        {links.length > 0 && (
-          <div className="mt-auto pt-1.5">
-            <StreamBadges links={links} />
-          </div>
-        )}
-      </div>
-    </a>
-  );
-}
-
-function AnimeDetailModal({
-  selected,
-  lang,
-  tz,
-  locale,
-  dateLocale,
-  onClose,
-}: {
-  selected: SelectedAnime;
-  lang: AnimeLanguage;
-  tz: string;
-  locale: string;
-  dateLocale: string;
-  onClose: () => void;
-}) {
-  const { t, language: uiLanguage } = useI18n();
-  const [bannerFailed, setBannerFailed] = useState(false);
-  const [translatedText, setTranslatedText] = useState<string | null>(null);
-  const [isTranslated, setIsTranslated] = useState(false);
-  const [translating, setTranslating] = useState(false);
-  const [showOriginal, setShowOriginal] = useState(false);
-  const { media } = selected;
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
-  useEffect(() => {
-    setBannerFailed(false);
-    setShowOriginal(false);
-  }, [media.id]);
-
-  // Translate the English AniList synopsis whenever the top-right UI language is set to German.
-  useEffect(() => {
-    if (!media.description || uiLanguage !== 'de') {
-      setTranslatedText(null);
-      setIsTranslated(false);
-      setTranslating(false);
-      return;
-    }
-
-    let cancelled = false;
-    setTranslating(true);
-    api
-      .translateAnimeSynopsis(media.id, 'de', media.description)
-      .then((res) => {
-        if (cancelled) return;
-        setTranslatedText(res.text);
-        setIsTranslated(res.translated);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setTranslatedText(null);
-        setIsTranslated(false);
-      })
-      .finally(() => {
-        if (!cancelled) setTranslating(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [media.id, media.description, uiLanguage]);
-
-  const mainTitle = displayTitle(media, lang);
-  const otherTitles = [media.title.romaji, media.title.english, media.title.native].filter(
-    (v, idx, arr): v is string => Boolean(v && v !== mainTitle && arr.indexOf(v) === idx),
-  );
-
-  const airingInfo = selected.airing ?? media.nextAiring;
-  const airingFormatter = useMemo(
-    () =>
-      new Intl.DateTimeFormat(dateLocale, {
-        timeZone: tz,
-        weekday: 'short',
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-    [dateLocale, tz],
-  );
-
-  const preferredLinks = linksForLanguage(media, lang);
-  const allStreamingLinks = useMemo(() => {
-    const seen = new Set<string>();
-    return media.streamingLinks.filter((l) => {
-      const key = `${l.site}|${l.language ?? ''}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  }, [media.streamingLinks]);
-  const linksToShow = preferredLinks.length > 0 ? preferredLinks : allStreamingLinks;
-
-  const formatStr = lookupLabel('anime.formats', media.format, t);
-  const statusStr = lookupLabel('anime.statuses', media.status, t);
-  const sourceStr = lookupLabel('anime.sources', media.source, t);
-  const seasonStr =
-    media.season && media.seasonYear ? `${t(`anime.seasons.${media.season}`)} ${media.seasonYear}` : null;
-  const startStr = formatStartDateLabel(media, null, dateLocale, tz, t);
-
-  const facts: { label: string; value: string }[] = [];
-  if (formatStr) facts.push({ label: t('anime.detail.format'), value: formatStr });
-  if (statusStr) facts.push({ label: t('anime.detail.status'), value: statusStr });
-  if (media.episodes) {
-    const epVal = media.duration
-      ? `${media.episodes} · ${t('anime.detail.minutesShort', { minutes: media.duration })}`
-      : String(media.episodes);
-    facts.push({ label: t('anime.detail.episodes'), value: epVal });
-  } else if (media.duration) {
-    facts.push({ label: t('anime.detail.duration'), value: t('anime.detail.minutesShort', { minutes: media.duration }) });
-  }
-  if (media.studio) facts.push({ label: t('anime.detail.studio'), value: media.studio });
-  if (sourceStr) facts.push({ label: t('anime.detail.source'), value: sourceStr });
-  if (seasonStr) {
-    facts.push({ label: t('anime.detail.season'), value: seasonStr });
-  } else if (startStr) {
-    facts.push({ label: t('anime.detail.startDate'), value: startStr });
-  }
-
-  const activeDescription =
-    uiLanguage === 'de' && isTranslated && translatedText && !showOriginal ? translatedText : media.description;
-  const paragraphs = activeDescription ? activeDescription.split(/\n{2,}/) : [];
-  const showBanner = Boolean(media.bannerImage && !bannerFailed);
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
-      onClick={onClose}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="anime-detail-title"
-        onClick={(e) => e.stopPropagation()}
-        className="relative flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl"
-      >
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label={t('common.dismiss')}
-          className="absolute right-3 top-3 z-30 rounded-lg bg-black/65 p-1.5 text-white/90 backdrop-blur-xs transition-colors hover:bg-black/85 hover:text-white"
-        >
-          <X className="h-4.5 w-4.5" />
-        </button>
-
-        {/* Single scroll container so the overlapping cover is never clipped by a separate scroll boundary */}
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {/* Banner / Header */}
-          <div
-            className="relative h-32 w-full overflow-hidden bg-elevated sm:h-40"
-            style={
-              !showBanner
-                ? {
-                    background: media.coverColor
-                      ? `linear-gradient(135deg, ${media.coverColor}55, transparent)`
-                      : undefined,
-                  }
-                : undefined
-            }
-          >
-            {showBanner && (
-              <>
-                <img
-                  src={media.bannerImage!}
-                  alt=""
-                  onError={() => setBannerFailed(true)}
-                  className="h-full w-full object-cover"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-surface/90 via-surface/25 to-black/25" />
-              </>
-            )}
-          </div>
-
-          <div className="px-5 pb-5">
-            {/* Cover + Title row: only the cover pulls up into the banner; title stays cleanly on bg-surface */}
-            <div className="flex items-start gap-4 pt-3">
-              <div className="relative z-10 -mt-14 shrink-0 sm:-mt-16">
-                <Cover media={media} className="h-33 w-22 border-2 border-surface shadow-xl sm:h-36 sm:w-24" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <FiveStarDisplay media={media} locale={locale} />
-                  {formatStr && (
-                    <span className="rounded-md bg-elevated px-2 py-0.5 text-xs font-medium text-muted">{formatStr}</span>
-                  )}
-                </div>
-                <h2 id="anime-detail-title" className="mt-1.5 text-lg font-bold leading-snug text-fg sm:text-xl">
-                  {mainTitle}
-                </h2>
-                {otherTitles.length > 0 && (
-                  <p className="mt-0.5 line-clamp-2 text-xs text-muted" title={otherTitles.join(' · ')}>
-                    {otherTitles.join(' · ')}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* Airing callout */}
-            {airingInfo && (
-              <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-accent/40 bg-accent/10 px-3.5 py-2.5 text-xs font-semibold text-fg">
-                <Clock className="h-4 w-4 shrink-0 text-accent" />
-                <span>
-                  {media.episodes
-                    ? t('anime.episodeOf', { episode: airingInfo.episode, total: media.episodes })
-                    : t('anime.episode', { episode: airingInfo.episode })}
-                </span>
-                <span className="text-muted">·</span>
-                <span className="tabular-nums">{airingFormatter.format(airingInfo.airingAt)}</span>
-              </div>
-            )}
-
-            {/* Genres */}
-            {media.genres.length > 0 && (
-              <div className="mt-4 flex flex-wrap gap-1.5">
-                {media.genres.map((g) => (
-                  <span
-                    key={g}
-                    className="rounded-full border border-line bg-canvas px-2.5 py-0.5 text-xs font-medium text-muted"
-                  >
-                    {translateGenre(g, t)}
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {/* Synopsis */}
-            <div className="mt-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
-                  {t('anime.detail.synopsis')}
-                </h3>
-                {translating ? (
-                  <span className="inline-flex items-center gap-1.5 text-[11px] text-muted">
-                    <LoaderCircle className="h-3 w-3 animate-spin text-accent" />
-                    {t('anime.detail.translating')}
-                  </span>
-                ) : (
-                  uiLanguage === 'de' &&
-                  isTranslated && (
-                    <button
-                      type="button"
-                      onClick={() => setShowOriginal((v) => !v)}
-                      className="inline-flex items-center gap-1 rounded-md border border-line bg-canvas px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:border-accent hover:text-accent"
-                    >
-                      <Languages className="h-3 w-3" />
-                      <span>
-                        {showOriginal ? t('anime.detail.showTranslation') : t('anime.detail.autoTranslated')}
-                      </span>
-                    </button>
-                  )
-                )}
-              </div>
-              {paragraphs.length > 0 ? (
-                <div className={cn('mt-1.5 space-y-2.5 text-sm leading-relaxed text-fg/90', translating && 'opacity-70')}>
-                  {paragraphs.map((p, idx) => (
-                    <p key={idx} className="whitespace-pre-line">
-                      {p}
-                    </p>
-                  ))}
-                </div>
-              ) : (
-                <p className="mt-1.5 text-sm italic text-muted">{t('anime.detail.noSynopsis')}</p>
-              )}
-            </div>
-
-            {/* Facts grid */}
-            {facts.length > 0 && (
-              <dl className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                {facts.map((f) => (
-                  <div key={f.label} className="rounded-lg border border-line bg-canvas/70 px-3 py-2">
-                    <dt className="text-[11px] font-medium text-muted">{f.label}</dt>
-                    <dd className="mt-0.5 truncate text-xs font-semibold text-fg" title={f.value}>
-                      {f.value}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-
-            {/* Streaming & External links */}
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {linksToShow.map((l) => (
-                  <a
-                    key={l.site + l.url}
-                    href={l.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-accent/15 px-3 py-1.5 text-xs font-semibold text-accent transition-colors hover:bg-accent/25"
-                  >
-                    <PlayCircle className="h-3.5 w-3.5" />
-                    <span>{l.site}</span>
-                    {l.language && preferredLinks.length === 0 && (
-                      <span className="text-[10px] opacity-75">({l.language})</span>
-                    )}
-                  </a>
-                ))}
-                {media.trailer && (
-                  <a
-                    href={media.trailer.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs font-semibold text-fg transition-colors hover:border-accent hover:text-accent"
-                  >
-                    <Film className="h-3.5 w-3.5" />
-                    <span>{t('anime.detail.trailer')}</span>
-                  </a>
-                )}
-              </div>
-
-              <a
-                href={media.siteUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 py-1.5 text-xs font-semibold text-muted transition-colors hover:border-accent hover:text-fg"
-              >
-                <span>{t('anime.detail.openAnilist')}</span>
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 export function AnimePage({ refreshKey = 0 }: AnimePageProps) {
   const { t, locale } = useI18n();
@@ -1185,6 +446,26 @@ export function AnimePage({ refreshKey = 0 }: AnimePageProps) {
           </div>
         )}
 
+        {activeData?.stale && !error && (
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning"
+          >
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span className="flex-1">
+              {t('anime.staleData', { time: formatRelative(activeData.fetchedAt, locale, now) })}
+            </span>
+            <button
+              type="button"
+              onClick={() => void load(true)}
+              disabled={loading}
+              className="rounded px-2 py-0.5 hover:bg-warning/20 disabled:opacity-50"
+            >
+              {t('common.retry')}
+            </button>
+          </div>
+        )}
+
         {loading && !(tab === 'episodes' ? schedule : upcoming) ? (
           <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted">
             <LoaderCircle className="h-5 w-5 animate-spin text-accent" />
@@ -1308,16 +589,6 @@ export function AnimePage({ refreshKey = 0 }: AnimePageProps) {
           />
         )}
       </div>
-    </div>
-  );
-}
-
-function EmptyState({ title, hint }: { title: string; hint: string }) {
-  return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-line bg-surface/50 px-6 py-14 text-center">
-      <Tv className="h-8 w-8 text-muted/60" />
-      <h2 className="mt-3 text-base font-semibold">{title}</h2>
-      <p className="mt-1 max-w-md text-sm text-muted">{hint}</p>
     </div>
   );
 }

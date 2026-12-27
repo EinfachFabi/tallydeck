@@ -12,6 +12,8 @@ services:
     environment:
       - PORT=5555
       - DB_PATH=/app/data/tallydeck.db
+      # Optional login: set AUTH_PASSWORD in a .env file next to this file (empty = no login).
+      - AUTH_PASSWORD=${AUTH_PASSWORD:-}
     restart: unless-stopped
 
 volumes:

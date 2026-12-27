@@ -61,6 +61,17 @@ export interface ItemsResponse {
   stats: Stats;
 }
 
+export interface CompleteAllResult {
+  updated: number;
+  ids: number[];
+  completedAt: number;
+}
+
+export interface AuthStatus {
+  enabled: boolean;
+  authenticated: boolean;
+}
+
 export interface SyncResult {
   added: number;
   feeds: number;
@@ -234,12 +245,16 @@ export interface AnimeScheduleResponse {
   end: number;
   airings: AnimeAiring[];
   fetchedAt: number;
+  /** AniList is unavailable; this is the last saved data. */
+  stale: boolean;
   pollIntervalMinutes: AnimePollIntervalMinutes;
 }
 
 export interface AnimeUpcomingResponse {
   anime: UpcomingAnime[];
   fetchedAt: number;
+  /** AniList is unavailable; this is the last saved data. */
+  stale: boolean;
   pollIntervalMinutes: AnimePollIntervalMinutes;
 }
 

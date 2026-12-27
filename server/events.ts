@@ -3,7 +3,7 @@
  * Replaces 30s/60s client polling loops with instant server-pushed notifications.
  */
 
-export type AppEventType = 'feeds' | 'twitch' | 'anime' | 'topics' | 'settings';
+export type AppEventType = 'feeds' | 'items' | 'twitch' | 'anime' | 'topics' | 'settings';
 
 export interface AppEvent {
   type: AppEventType;

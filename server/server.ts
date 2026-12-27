@@ -30,7 +30,10 @@ async function main() {
     info: (msg: string) => app?.log.info(msg),
     warn: (msg: string) => app?.log.warn(msg),
   };
-  const feedService = createFeedService(db, defaultFetchText, logger, { eventBus });
+  const feedService = createFeedService(db, defaultFetchText, logger, {
+    eventBus,
+    allowPrivateFeeds: config.allowPrivateFeeds,
+  });
   const twitchService = createTwitchService(db, {
     clientId: config.twitchClientId,
     clientSecret: config.twitchClientSecret,
@@ -63,6 +66,7 @@ async function main() {
     twitchPollIntervalMinutes: config.twitchPollIntervalMinutes,
     animePollIntervalMinutes: config.animePollIntervalMinutes,
     logger: true,
+    authPassword: config.authPassword,
     versionService: createVersionService({
       current: config.appVersion,
       repo: config.updateRepo,
@@ -73,6 +77,9 @@ async function main() {
 
   await app.listen({ port: config.port, host: config.host });
   app.log.info(`TallyDeck v${config.appVersion} running on http://localhost:${config.port} (db: ${config.dbPath})`);
+
+  app.log.info(config.authPassword ? 'Login enabled (AUTH_PASSWORD is set)' : 'Login disabled (set AUTH_PASSWORD to require a password)');
+  if (config.allowPrivateFeeds) app.log.info('Feeds from private network addresses are allowed (ALLOW_PRIVATE_FEEDS)');
 
   const stopScheduler = feedService.startScheduler(config.pollIntervalMinutes);
   const stopTwitchScheduler = twitchService.startScheduler(config.twitchPollIntervalMinutes);

@@ -20,7 +20,7 @@ permissions:
 
 jobs:
   test:
-    name: Typecheck & Unit Tests
+    name: Lint, Typecheck & Tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -35,7 +35,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run tests
+      - name: Lint
+        run: npm run lint
+
+      - name: Run backend and frontend tests
         run: npm test
 
       - name: Verify production build

@@ -28,6 +28,7 @@
   - **Themes & Layout:** Dark/Light mode, 5 color themes (*Monokai*, *Dracula*, *Nord*, *Catppuccin*, *Gruvbox*), and *Comfortable* or *Compact* table view.
   - **Sync & Inbox Control:** Configurable background sync intervals (feeds, Twitch & Anime), inbox display limits, history retention days, and optional auto-cleanup for old unread items.
   - **Backups, OPML & Twitch Import/Export:** Full database JSON backup & restore, separate OPML 2.0 import/export for YouTube and RSS, plus JSON/text import & export for Twitch channels.
+- **Optional Login:** Protect the UI and API with a single password (`AUTH_PASSWORD`).
 - **Multilingual UI:** English (default) and German included.
 
 ---
@@ -91,12 +92,42 @@ Then open **<http://localhost:5555>**.
 | Variable                       | Default                  | Description                                               |
 | ------------------------------ | ------------------------ | --------------------------------------------------------- |
 | `PORT`                         | `5555`                   | HTTP server port                                          |
+| `HOST`                         | `0.0.0.0`                | Address the HTTP server listens on                        |
 | `DB_PATH`                      | `/app/data/tallydeck.db` | Path to the SQLite database file                          |
-| `TWITCH_POLL_INTERVAL_MINUTES` | `15`                     | Default Twitch polling interval in minutes (minimum `15`) |
+| `AUTH_PASSWORD`                | *(unset, no login)*      | Requires this password to use the UI and API, see [Login](#login-optional) |
+| `ALLOW_PRIVATE_FEEDS`          | `false`                  | `true` allows feeds from private addresses, see [Feeds from Your Home Network](#feeds-from-your-home-network) |
+| `POLL_INTERVAL_MINUTES`        | `15`                     | Default feed sync interval in minutes (`5`, `15`, `30`, or `60`) |
+| `TWITCH_POLL_INTERVAL_MINUTES` | `15`                     | Default Twitch polling interval in minutes (`15`, `30`, `60`, or `120`) |
 | `ANIME_POLL_INTERVAL_MINUTES`  | `60`                     | Default Anime sync interval in minutes (`30` or `60`)     |
+| `TWITCH_CLIENT_ID`             | *(unset)*                | Optional Twitch API client ID; together with the secret, the official Helix API is used instead of the public web endpoint |
+| `TWITCH_CLIENT_SECRET`         | *(unset)*                | Optional Twitch API client secret                         |
 | `LIBRETRANSLATE_URL`           | *(public MyMemory API)*  | Optional self-hosted LibreTranslate URL for anime synopses |
+| `UPDATE_CHECK`                 | `true`                   | `false` disables the check for new versions on GitHub     |
+
+> Intervals saved in the **Settings** menu take precedence over the defaults above.
 
 > **Tip:** Background sync intervals (Feeds: *Off / 5 / 15 / 30 / 60 min*, Twitch: *15 / 30 / 60 / 120 min*, Anime: *30 / 60 min*) and full database backups can be configured directly in the **Settings** menu inside the web UI.
+
+### Login (Optional)
+
+By default there is no login: anyone who can reach the port can read, change, and delete everything. To require a password, set `AUTH_PASSWORD`:
+
+```bash
+docker run -d --name tallydeck -p 5555:5555 -v tallydeck-data:/app/data \
+  -e AUTH_PASSWORD='choose-a-long-password' \
+  --restart unless-stopped ghcr.io/einfachfabi/tallydeck:latest
+```
+
+With Docker Compose, add `- AUTH_PASSWORD=${AUTH_PASSWORD:-}` under `environment` (already included in this repository's `docker-compose.yml`) and put the password in a `.env` file next to it (in single quotes if it contains `$` or `#`).
+
+- You stay signed in for 30 days per browser, also across restarts. Changing the password signs everyone out.
+- After 10 failed attempts within 5 minutes, further attempts from that address are blocked for the rest of that time. Behind a reverse proxy, all visitors share one address.
+- `/api/health` stays reachable for container health checks but only returns `{"status":"ok"}` without a session.
+- Over plain HTTP the password is sent unencrypted. If TallyDeck is reachable from the internet, put it behind a reverse proxy with HTTPS or a VPN. The proxy should send `X-Forwarded-Proto` and allow large request bodies for restoring backups (up to 100 MB).
+
+### Feeds from Your Home Network
+
+Feeds on private addresses (such as `192.168.x.x`, `10.x.x.x`, or `localhost`) are blocked by default, so that a feed URL cannot be used to reach internal services. Set `ALLOW_PRIVATE_FEEDS=true` to allow them. Only do this if you trust everyone who can add feeds.
 
 ### Database Backup
 
@@ -113,7 +144,8 @@ Requires **Node.js ≥ 22.13** (uses Node's built-in `node:sqlite`).
 ```bash
 npm install
 npm run dev        # Fastify API on :5555, Vite dev server on :5173 (proxying /api)
-npm test           # Run backend unit & integration tests (node:test)
+npm test           # Run backend (node:test) and frontend (Vitest) tests
+npm run lint       # Lint with Oxlint
 npm run build      # Typecheck + production bundle into dist/
 npm start          # Start the production server on http://localhost:5555
 ```
@@ -123,11 +155,13 @@ npm start          # Start the production server on http://localhost:5555
 ```text
 .github/workflows/ GitHub Actions workflow (tests + multi-arch GHCR Docker publish)
 server/            Fastify API, SQLite repository, RSS/Atom parser, YouTube resolver, Twitch & Anime services, schedulers
+  repository/      Database access, one module per domain (re-exported by repository.ts)
   tests/           node:test unit + API tests with fixtures
 src/               React + Vite + Tailwind CSS frontend (Monokai theme)
-  components/      Sidebar, TopBar, StatsBar, FilterBar, SplitFeedTables, SettingsModal
+  components/      Sidebar, TopBar, StatsBar, FilterBar, SplitFeedTables, SettingsModal, anime/
   pages/           DashboardPage (News & YouTube), TwitchPage, AnimePage
   i18n/            en.json, de.json, I18nContext
+  tests/           Vitest frontend tests
   utils/           Formatting helpers, localStorage hook, Monokai topic color palette
   navigation.ts    Sidebar navigation entries – extend here to add new pages
 ```
@@ -137,6 +171,9 @@ src/               React + Vite + Tailwind CSS frontend (Monokai theme)
 | Method   | Endpoint                                          | Description                                                |
 | -------- | ------------------------------------------------- | ---------------------------------------------------------- |
 | `GET`    | `/api/health`                                     | Health status, sync interval, and last sync timestamps     |
+| `GET`    | `/api/auth`                                       | `{ enabled, authenticated }` – login status                |
+| `POST`   | `/api/auth/login`                                 | `{ password }` – sign in (sets a session cookie)           |
+| `POST`   | `/api/auth/logout`                                | End the current session                                    |
 | `GET`    | `/api/settings`                                   | Get server settings (sync intervals, auto-archive config)  |
 | `PATCH`  | `/api/settings`                                   | Update server settings (`pollIntervalMinutes`, `twitchPollIntervalMinutes`, auto-archive) |
 | `GET`    | `/api/backup`                                     | Export full JSON backup (feeds, items, Twitch channels, stats, settings) |
@@ -150,7 +187,9 @@ src/               React + Vite + Tailwind CSS frontend (Monokai theme)
 | `POST`   | `/api/feeds/opml`                                 | `{ type, opml }` – import channels or feeds from OPML XML  |
 | `GET`    | `/api/items?type=&feedId=&category=&hideShorts=&inboxLimit=&completedDays=` | Uncompleted items, completed items, & stats |
 | `PATCH`  | `/api/items/:id`                                  | `{ completed: boolean }` – mark item watched/read or undo  |
-| `POST`   | `/api/items/complete-all`                         | `{ type, feedId?, category?, hideShorts? }` – complete all |
+| `GET`    | `/api/items/unread-count?type=&feedId=&category=&hideShorts=&search=` | `{ count, maxId }` – exact number of matching unread items |
+| `POST`   | `/api/items/complete-all`                         | `{ type, feedId?, category?, hideShorts?, search?, maxId? }` – complete all matching items; returns `{ updated, ids, completedAt }` |
+| `POST`   | `/api/items/complete-all/undo`                    | `{ ids, completedAt }` – revert a `complete-all`           |
 | `GET`    | `/api/twitch/streams`                             | Cached Twitch channels with live status, viewers, & game   |
 | `POST`   | `/api/twitch/channels`                            | `{ channel }` – add Twitch channel by name or URL          |
 | `DELETE` | `/api/twitch/channels/:id`                        | Remove a Twitch channel                                    |

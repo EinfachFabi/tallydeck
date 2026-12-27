@@ -67,13 +67,14 @@
     "rightTitle": "Gesehen",
     "markDone": "Als gesehen markieren",
     "markAllDone": "Alle als gesehen markieren",
-    "confirmMarkAll": "Alle {count} Videos in dieser Liste als gesehen markieren?",
+    "confirmMarkAll": "Alle {count} Videos, die zu Filter und Suche passen, als gesehen markieren?",
     "emptyLeft": "Alles erledigt – keine neuen Videos.",
     "emptyRight": "In den letzten {days} Tagen nichts gesehen. Hake links ein Video ab, um es hierher zu verschieben.",
     "completedAt": "Gesehen",
     "deleteTitle": "YouTube-Kanal entfernen",
     "confirmDelete": "Möchtest du den Kanal \"{title}\" inklusive aller Videos wirklich entfernen?",
-    "syncButton": "Kanäle aktualisieren"
+    "syncButton": "Kanäle aktualisieren",
+    "markedAll": "{count} Videos als gesehen markiert."
   },
   "rss": {
     "statTotal": "Insgesamt gelesen",
@@ -95,13 +96,14 @@
     "rightTitle": "Gelesen",
     "markDone": "Als gelesen markieren",
     "markAllDone": "Alle als gelesen markieren",
-    "confirmMarkAll": "Alle {count} Artikel in dieser Liste als gelesen markieren?",
+    "confirmMarkAll": "Alle {count} Artikel, die zu Filter und Suche passen, als gelesen markieren?",
     "emptyLeft": "Alles erledigt – keine ungelesenen News.",
     "emptyRight": "In den letzten {days} Tagen nichts gelesen. Hake links einen Artikel ab, um ihn hierher zu verschieben.",
     "completedAt": "Gelesen",
     "deleteTitle": "RSS-Feed entfernen",
     "confirmDelete": "Möchtest du den Feed \"{title}\" inklusive aller Artikel wirklich entfernen?",
-    "syncButton": "Feeds aktualisieren"
+    "syncButton": "Feeds aktualisieren",
+    "markedAll": "{count} Artikel als gelesen markiert."
   },
   "favourites": {
     "button": "Favoriten",
@@ -259,7 +261,8 @@
       "Sports": "Sport",
       "Supernatural": "Übernatürlich",
       "Thriller": "Thriller"
-    }
+    },
+    "staleData": "AniList ist gerade nicht erreichbar. Angezeigt werden gespeicherte Daten ({time})."
   },
   "settings": {
     "title": "Einstellungen",
@@ -410,7 +413,8 @@
     "weeksAgo": "vor {count} Wo.",
     "lastError": "Letzte Aktualisierung fehlgeschlagen: {error}",
     "retry": "Erneut versuchen",
-    "noResults": "Keine Einträge passen zu deiner Suche."
+    "noResults": "Keine Einträge passen zu deiner Suche.",
+    "undoAll": "Rückgängig"
   },
   "errors": {
     "invalid_url": "Das sieht nicht nach einem gültigen Link aus.",
@@ -433,6 +437,16 @@
     "network": "Der TallyDeck-Server ist nicht erreichbar.",
     "unknown": "Etwas ist schiefgelaufen.",
     "anime_fetch_failed": "AniList konnte gerade nicht abgefragt werden. Bitte versuche es später erneut.",
-    "anime_rate_limited": "AniList-Anfragelimit erreicht. Bitte warte kurz und versuche es dann erneut."
+    "anime_rate_limited": "AniList-Anfragelimit erreicht. Bitte warte kurz und versuche es dann erneut.",
+    "ssrf_blocked": "Diese Adresse liegt in einem privaten Netzwerk und ist blockiert. Die Server-Einstellung ALLOW_PRIVATE_FEEDS=true erlaubt sie.",
+    "unauthorized": "Bitte melde dich erneut an.",
+    "invalid_credentials": "Falsches Passwort.",
+    "login_rate_limited": "Zu viele Fehlversuche. Bitte versuche es in ein paar Minuten erneut."
+  },
+  "auth": {
+    "hint": "Bitte melde dich an.",
+    "password": "Passwort",
+    "signIn": "Anmelden",
+    "signOut": "Abmelden"
   }
 }

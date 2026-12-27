@@ -6,7 +6,7 @@ import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { DashboardPage } from './pages/DashboardPage';
 import { TopicsProvider } from './context/TopicsContext';
-import { api } from './api';
+import { api, CLIENT_ID } from './api';
 import { useLocalStorage } from './utils/useLocalStorage';
 
 const TwitchPage = lazy(() => import('./pages/TwitchPage').then((m) => ({ default: m.TwitchPage })));
@@ -33,6 +33,8 @@ export default function App() {
   const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
   /** Incremented whenever data may have changed (manual, OPML import, or background sync) -> pages reload. */
   const [refreshKey, setRefreshKey] = useState(0);
+  /** Incremented when another tab or device changed items; topics do not need a reload then. */
+  const [itemsKey, setItemsKey] = useState(0);
   const [twitchRefreshKey, setTwitchRefreshKey] = useState(0);
   const [animeRefreshKey, setAnimeRefreshKey] = useState(0);
   const knownSyncAt = useRef<number | null>(null);
@@ -91,6 +93,10 @@ export default function App() {
     const es = new EventSource('/api/events');
     es.addEventListener('ready', stopFallback);
     es.addEventListener('feeds', () => setRefreshKey((k) => k + 1));
+    es.addEventListener('items', (e) => {
+      const { detail } = JSON.parse((e as MessageEvent<string>).data) as { detail?: { origin?: string } };
+      if (detail?.origin !== CLIENT_ID) setItemsKey((k) => k + 1);
+    });
     es.addEventListener('topics', () => setRefreshKey((k) => k + 1));
     es.addEventListener('settings', () => setRefreshKey((k) => k + 1));
     es.addEventListener('twitch', () => setTwitchRefreshKey((k) => k + 1));
@@ -144,7 +150,7 @@ export default function App() {
                     <DashboardPage
                       key="youtube"
                       type="youtube"
-                      refreshKey={refreshKey}
+                      refreshKey={refreshKey + itemsKey}
                       onManageFeeds={() => setSettingsTab('manage')}
                     />
                   }
@@ -155,7 +161,7 @@ export default function App() {
                     <DashboardPage
                       key="rss"
                       type="rss"
-                      refreshKey={refreshKey}
+                      refreshKey={refreshKey + itemsKey}
                       onManageFeeds={() => setSettingsTab('manage')}
                     />
                   }

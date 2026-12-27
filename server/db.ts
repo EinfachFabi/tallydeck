@@ -87,6 +87,12 @@ CREATE TABLE IF NOT EXISTS service_cache (
   expires_at INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS sessions (
+  id         TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS fetch_telemetry (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
   service      TEXT    NOT NULL,

@@ -56,6 +56,17 @@ before(async () => {
       return;
     }
 
+    if (url.startsWith('/dropped-')) {
+      // Sends the first half of a compressed body, then drops the connection.
+      const encoding = url.slice('/dropped-'.length);
+      const body = Buffer.from(Array.from({ length: 5000 }, (_, i) => `line ${i * 7919}`).join('\n'), 'utf8');
+      const payload =
+        encoding === 'br' ? zlib.brotliCompressSync(body) : encoding === 'gzip' ? zlib.gzipSync(body) : zlib.deflateSync(body);
+      res.writeHead(200, { 'Content-Encoding': encoding, 'Content-Length': payload.length });
+      res.write(payload.subarray(0, payload.length / 2), () => setTimeout(() => res.destroy(), 20));
+      return;
+    }
+
     if (url === '/brotli') {
       const payload = zlib.brotliCompressSync(Buffer.from('Hello brotli world! '.repeat(50), 'utf8'));
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Encoding': 'br' });
@@ -315,4 +326,14 @@ test('aborts oversized streaming response immediately at maxBytes cap', async ()
       }),
     (err: unknown) => err instanceof HttpFetchError && /too large/i.test(err.message),
   );
+});
+
+test('rejects promptly when the server drops the connection in the middle of a compressed response', { timeout: 5_000 }, async () => {
+  for (const encoding of ['gzip', 'br', 'deflate']) {
+    await assert.rejects(
+      () => defaultFetchResource(`${baseUrl}/dropped-${encoding}`, { allowPrivateNetwork: true }),
+      (err: unknown) => err instanceof HttpFetchError && err.code === 'fetch_failed',
+      encoding,
+    );
+  }
 });

@@ -2,6 +2,8 @@ import type {
   AnimeScheduleResponse,
   AnimeTranslationResponse,
   AnimeUpcomingResponse,
+  AuthStatus,
+  CompleteAllResult,
   Feed,
   FeedType,
   FullBackupPayload,
@@ -23,6 +25,12 @@ import type {
 
 export const UNCATEGORIZED_TOKEN = '__uncategorized__';
 
+/** Dispatched on window when the server rejects a request because the session is missing or expired. */
+export const UNAUTHORIZED_EVENT = 'tallydeck:unauthorized';
+
+/** Identifies this tab, so it can ignore live events caused by its own changes. */
+export const CLIENT_ID = Math.random().toString(36).slice(2) + Date.now().toString(36);
+
 export class ApiError extends Error {
   code: string;
   status: number;
@@ -39,7 +47,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   try {
     res = await fetch(url, {
       method,
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      headers: { 'X-Client-Id': CLIENT_ID, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
@@ -48,6 +56,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (data.error === 'unauthorized') window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     throw new ApiError(data.error ?? 'unknown', res.status, data.message ?? res.statusText);
   }
   return data as T;
@@ -61,7 +70,21 @@ function qs(params: Record<string, string | number | boolean | undefined | null>
   return search.toString();
 }
 
+interface UnreadFilter {
+  type: FeedType;
+  feedId?: number | null;
+  category?: string | null;
+  hideShorts: boolean;
+  search?: string;
+}
+
 export const api = {
+  authStatus: () => request<AuthStatus>('GET', '/api/auth'),
+
+  login: (password: string) => request<AuthStatus>('POST', '/api/auth/login', { password }),
+
+  logout: () => request<void>('POST', '/api/auth/logout'),
+
   health: () => request<Health>('GET', '/api/health'),
 
   getTelemetry: (hours = 24) => request<TelemetrySummary>('GET', `/api/telemetry?${qs({ hours })}`),
@@ -125,12 +148,18 @@ export const api = {
   setStarred: (id: number, starred: boolean) =>
     request<{ item: Item }>('PATCH', `/api/items/${id}`, { starred }).then((r) => r.item),
 
-  completeAll: (params: {
-    type: FeedType;
-    feedId?: number | null;
-    category?: string | null;
-    hideShorts: boolean;
-  }) => request<{ updated: number }>('POST', '/api/items/complete-all', params),
+  /** Exact number of unread items for a filter, not capped by the inbox display limit. */
+  countUnread: (filter: UnreadFilter) =>
+    request<{ count: number; maxId: number }>('GET', `/api/items/unread-count?${qs({ ...filter })}`),
+
+  completeAll: (params: UnreadFilter & { maxId: number }) =>
+    request<CompleteAllResult>('POST', '/api/items/complete-all', params),
+
+  undoCompleteAll: (result: CompleteAllResult) =>
+    request<{ updated: number }>('POST', '/api/items/complete-all/undo', {
+      ids: result.ids,
+      completedAt: result.completedAt,
+    }),
 
   getTwitchStreams: () => request<TwitchStreamsResponse>('GET', '/api/twitch/streams'),
 

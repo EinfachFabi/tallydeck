@@ -253,7 +253,7 @@ export function TwitchPage({ refreshKey }: TwitchPageProps) {
     }
   }, [channelToDelete, t]);
 
-  const channels = data?.channels ?? [];
+  const channels = useMemo(() => data?.channels ?? [], [data]);
   const totalCount = channels.length;
   const totalLive = useMemo(() => channels.filter((c) => c.isLive).length, [channels]);
 

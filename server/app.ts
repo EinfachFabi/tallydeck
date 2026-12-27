@@ -1,4 +1,4 @@
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -16,12 +16,19 @@ import { createVersionService, type VersionService } from './versionService.ts';
 import { createTwitchService, type TwitchService } from './twitchService.ts';
 import { createAnimeService, type AnimeService } from './animeService.ts';
 import { createEventBus, type EventBus } from './events.ts';
+import { createAuthService, sessionCookie } from './auth.ts';
 
 const brotliCompressAsync = promisify(zlib.brotliCompress);
 const gzipAsync = promisify(zlib.gzip);
 
 const COMPRESS_MIN_BYTES = 1024;
 const AUTO_ARCHIVE_THROTTLE_MS = 15 * 60_000;
+/** Full backups grow with the item history and easily exceed Fastify's 1 MiB default. */
+const BACKUP_BODY_LIMIT = 100 * 1024 * 1024;
+const IMPORT_BODY_LIMIT = 10 * 1024 * 1024;
+
+/** API routes reachable without a session when the login is enabled. */
+const PUBLIC_API_ROUTES = new Set(['/api/health', '/api/auth', '/api/auth/login', '/api/auth/logout']);
 
 const ETAG_PREFIXES = [
   '/api/items',
@@ -63,6 +70,8 @@ export interface AppOptions {
   twitchPollIntervalMinutes?: number;
   animePollIntervalMinutes?: number;
   logger?: boolean;
+  /** Enables the login; without it the API is open. */
+  authPassword?: string;
   /** Update check service; defaults to a disabled checker (no outgoing requests, e.g. in tests). */
   versionService?: VersionService;
 }
@@ -84,6 +93,25 @@ function optionalId(value: unknown, name: string): number | undefined {
 
 function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
+}
+
+function parseItemFilter(source: Record<string, unknown>): repo.ItemFilter {
+  return {
+    type: parseType(source.type),
+    feedId: optionalId(source.feedId, 'feedId'),
+    category: optionalString(source.category),
+    hideShorts: parseBool(source.hideShorts),
+  };
+}
+
+/** Random per-tab id sent by the UI, echoed in 'items' events so a tab can skip its own changes. */
+function clientId(request: FastifyRequest): string | undefined {
+  return optionalString(request.headers['x-client-id'])?.slice(0, 64);
+}
+
+function isHttps(request: FastifyRequest): boolean {
+  const forwarded = String(request.headers['x-forwarded-proto'] ?? '').split(',')[0].trim();
+  return request.protocol === 'https' || forwarded === 'https';
 }
 
 function parseBool(value: unknown): boolean {
@@ -121,11 +149,24 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const versionService =
     options.versionService ??
     createVersionService({ current: config.appVersion, repo: config.updateRepo, enabled: false });
+  const auth = await createAuthService(db, { password: options.authPassword });
   const app = Fastify({ logger: options.logger ?? false });
 
-  const sseClosers = new Set<() => void>();
+  // Checks the matched route pattern, not the raw URL, so encoded paths cannot bypass the login.
+  // The static frontend stays public: it contains no user data and has to render the login page.
+  app.addHook('onRequest', async (request) => {
+    if (!auth.enabled) return;
+    const route = request.routeOptions.url;
+    if (!route?.startsWith('/api/') || PUBLIC_API_ROUTES.has(route)) return;
+    if (!auth.authenticate(request.headers.cookie)) {
+      throw new AppError('unauthorized', 401, 'Login required.');
+    }
+  });
+
+  /** Open SSE connections with the session they belong to (null = login disabled). */
+  const sseClosers = new Map<() => void, string | null>();
   app.addHook('onClose', async () => {
-    for (const close of sseClosers) close();
+    for (const close of sseClosers.keys()) close();
     sseClosers.clear();
   });
 
@@ -189,7 +230,32 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
   // ---------- API ----------
 
-  app.get('/api/health', async () => {
+  app.get('/api/auth', async (request) => ({
+    enabled: auth.enabled,
+    authenticated: !auth.enabled || auth.authenticate(request.headers.cookie) !== null,
+  }));
+
+  app.post('/api/auth/login', { bodyLimit: 16 * 1024 }, async (request, reply) => {
+    if (auth.enabled) {
+      const { password } = (request.body ?? {}) as Record<string, unknown>;
+      const token = await auth.login(typeof password === 'string' ? password : '', request.ip);
+      reply.header('Set-Cookie', sessionCookie(token, isHttps(request)));
+    }
+    return { enabled: auth.enabled, authenticated: true };
+  });
+
+  app.post('/api/auth/logout', async (request, reply) => {
+    const session = auth.authenticate(request.headers.cookie);
+    auth.logout(request.headers.cookie);
+    if (session) {
+      for (const [close, owner] of sseClosers) if (owner === session) close();
+    }
+    return reply.header('Set-Cookie', sessionCookie(null, isHttps(request))).status(204).send();
+  });
+
+  app.get('/api/health', async (request) => {
+    // Stays reachable for container health checks, but reveals nothing else without a session.
+    if (auth.enabled && !auth.authenticate(request.headers.cookie)) return { status: 'ok' };
     const syncState = feedService.getSyncState();
     const twitchState = twitchService.getSyncState();
     const animeState = animeService.getSyncState();
@@ -234,7 +300,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       if (!raw.writableEnded) raw.end();
     };
 
-    sseClosers.add(cleanup);
+    sseClosers.set(cleanup, auth.authenticate(request.headers.cookie));
     request.raw.on('close', cleanup);
     request.raw.on('error', cleanup);
   });
@@ -310,7 +376,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
   app.get('/api/backup', async () => repo.exportFullBackup(db, defaultPollInterval));
 
-  app.post('/api/backup', async (request) => {
+  app.post('/api/backup', { bodyLimit: BACKUP_BODY_LIMIT }, async (request) => {
     const body = (request.body ?? {}) as Partial<repo.FullBackupPayload>;
     if (body.app !== 'tallydeck' || !Array.isArray(body.feeds) || !Array.isArray(body.items)) {
       throw new AppError('invalid_backup', 400, 'Invalid TallyDeck backup file.');
@@ -413,7 +479,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       .send(xml);
   });
 
-  app.post('/api/feeds/opml', async (request) => {
+  app.post('/api/feeds/opml', { bodyLimit: IMPORT_BODY_LIMIT }, async (request) => {
     const body = (request.body ?? {}) as Record<string, unknown>;
     const type = parseType(body.type);
     if (typeof body.opml !== 'string' || !body.opml.trim()) {
@@ -424,12 +490,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
   app.get('/api/items', async (request) => {
     const q = request.query as Record<string, unknown>;
-    const filter: repo.ItemFilter = {
-      type: parseType(q.type),
-      feedId: optionalId(q.feedId, 'feedId'),
-      category: optionalString(q.category),
-      hideShorts: parseBool(q.hideShorts),
-    };
+    const filter = parseItemFilter(q);
     // Throttle auto-archive on GET so /api/items stays a pure read-only SQLite query under normal load.
     const nowTs = Date.now();
     if (nowTs - lastAutoArchiveRunAt >= AUTO_ARCHIVE_THROTTLE_MS) {
@@ -469,18 +530,38 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       item = repo.setItemCompleted(db, id, body.completed as boolean);
     }
     if (!item) throw new AppError('item_not_found', 404, 'Item not found.');
+    eventBus.emit('items', { itemId: id, origin: clientId(request) });
     return { item };
   });
 
   app.post('/api/items/complete-all', async (request) => {
     const body = (request.body ?? {}) as Record<string, unknown>;
-    const updated = repo.completeAll(db, {
-      type: parseType(body.type),
-      feedId: optionalId(body.feedId, 'feedId'),
-      category: optionalString(body.category),
-      hideShorts: parseBool(body.hideShorts),
-    });
+    const filter = { ...parseItemFilter(body), search: optionalString(body.search) };
+    // maxId 0 (nothing matched while counting) is valid and must not mean "no limit".
+    const maxId = body.maxId === undefined || body.maxId === null ? undefined : Number(body.maxId);
+    if (maxId !== undefined && (!Number.isInteger(maxId) || maxId < 0)) {
+      throw new AppError('invalid_id', 400, 'Invalid maxId.');
+    }
+    const result = repo.completeAll(db, filter, maxId);
+    if (result.updated > 0) eventBus.emit('items', { completed: result.updated, origin: clientId(request) });
+    return result;
+  });
+
+  app.post('/api/items/complete-all/undo', { bodyLimit: IMPORT_BODY_LIMIT }, async (request) => {
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const completedAt = Number(body.completedAt);
+    if (!Array.isArray(body.ids) || !body.ids.every((id) => Number.isInteger(id)) || !Number.isInteger(completedAt)) {
+      throw new AppError('bad_request', 400, 'Body must contain "ids" and "completedAt" from complete-all.');
+    }
+    const updated = repo.undoCompleteAll(db, body.ids as number[], completedAt);
+    if (updated > 0) eventBus.emit('items', { reverted: updated, origin: clientId(request) });
     return { updated };
+  });
+
+  /** Exact number of unread items matching the filter, regardless of the inbox display limit. */
+  app.get('/api/items/unread-count', async (request) => {
+    const q = request.query as Record<string, unknown>;
+    return repo.countUnread(db, { ...parseItemFilter(q), search: optionalString(q.search) });
   });
 
   // ---------- Twitch ----------

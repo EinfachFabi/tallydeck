@@ -67,13 +67,14 @@
     "rightTitle": "Watched",
     "markDone": "Mark as watched",
     "markAllDone": "Mark all as watched",
-    "confirmMarkAll": "Mark all {count} videos in this list as watched?",
+    "confirmMarkAll": "Mark all {count} videos matching the current filters and search as watched?",
     "emptyLeft": "All caught up – no new videos.",
     "emptyRight": "No videos watched in the last {days} days. Tick a video on the left to move it here.",
     "completedAt": "Watched",
     "deleteTitle": "Remove YouTube Channel",
     "confirmDelete": "Are you sure you want to remove channel \"{title}\" and all its videos?",
-    "syncButton": "Sync channels"
+    "syncButton": "Sync channels",
+    "markedAll": "Marked {count} videos as watched."
   },
   "rss": {
     "statTotal": "Total read",
@@ -95,13 +96,14 @@
     "rightTitle": "Read",
     "markDone": "Mark as read",
     "markAllDone": "Mark all as read",
-    "confirmMarkAll": "Mark all {count} articles in this list as read?",
+    "confirmMarkAll": "Mark all {count} articles matching the current filters and search as read?",
     "emptyLeft": "All caught up – no unread news.",
     "emptyRight": "No articles read in the last {days} days. Tick an article on the left to move it here.",
     "completedAt": "Read",
     "deleteTitle": "Remove RSS Feed",
     "confirmDelete": "Are you sure you want to remove feed \"{title}\" and all its articles?",
-    "syncButton": "Sync feeds"
+    "syncButton": "Sync feeds",
+    "markedAll": "Marked {count} articles as read."
   },
   "favourites": {
     "button": "Favourites",
@@ -259,7 +261,8 @@
       "Sports": "Sports",
       "Supernatural": "Supernatural",
       "Thriller": "Thriller"
-    }
+    },
+    "staleData": "AniList is currently unavailable. Showing saved data from {time}."
   },
   "settings": {
     "title": "Settings",
@@ -410,7 +413,8 @@
     "weeksAgo": "{count} wk ago",
     "lastError": "Last sync failed: {error}",
     "retry": "Retry",
-    "noResults": "No items match your search."
+    "noResults": "No items match your search.",
+    "undoAll": "Undo"
   },
   "errors": {
     "invalid_url": "That doesn't look like a valid link.",
@@ -433,6 +437,16 @@
     "network": "Cannot reach the TallyDeck server.",
     "unknown": "Something went wrong.",
     "anime_fetch_failed": "Could not reach AniList right now. Please try again later.",
-    "anime_rate_limited": "AniList rate limit reached. Please wait a moment and try again."
+    "anime_rate_limited": "AniList rate limit reached. Please wait a moment and try again.",
+    "ssrf_blocked": "This address is in a private network and is blocked. The server setting ALLOW_PRIVATE_FEEDS=true allows it.",
+    "unauthorized": "Please sign in again.",
+    "invalid_credentials": "Wrong password.",
+    "login_rate_limited": "Too many failed attempts. Please try again in a few minutes."
+  },
+  "auth": {
+    "hint": "Please sign in to continue.",
+    "password": "Password",
+    "signIn": "Sign in",
+    "signOut": "Sign out"
   }
 }

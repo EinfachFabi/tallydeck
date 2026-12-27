@@ -68,11 +68,21 @@ services:
     environment:
       - PORT=5555
       - DB_PATH=/app/data/tallydeck.db
+      # Optional login: set AUTH_PASSWORD in a .env file next to this file (empty = no login)
+      - AUTH_PASSWORD=${AUTH_PASSWORD:-}
     restart: unless-stopped
 
 volumes:
   tallydeck-data:
 ```
+
+**Optional password:** To require a login, create a file named `.env` in the same folder as `docker-compose.yml`:
+
+```env
+AUTH_PASSWORD='choose-a-long-password'
+```
+
+Then run `docker compose up -d` again to apply it. Without a `.env` file, TallyDeck starts without a login. The single quotes keep characters such as `$` and `#` intact. Do not commit the `.env` file to Git. See [Login](#login-optional) for details.
 
 ### Option 3: Build Locally with Docker Compose
 
@@ -83,6 +93,8 @@ git clone https://github.com/EinfachFabi/tallydeck.git
 cd tallydeck
 docker compose up -d --build
 ```
+
+The included `docker-compose.yml` supports the same optional `.env` file for a password as Option 2.
 
 Then open **<http://localhost:5555>**.
 
@@ -120,7 +132,7 @@ docker run -d --name tallydeck -p 5555:5555 -v tallydeck-data:/app/data \
   --restart unless-stopped ghcr.io/einfachfabi/tallydeck:latest
 ```
 
-With Docker Compose, add `- AUTH_PASSWORD=${AUTH_PASSWORD:-}` under `environment` (already included in this repository's `docker-compose.yml`) and put the password in a `.env` file next to it (in single quotes if it contains `$` or `#`).
+With Docker Compose, put the password in a `.env` file as shown in [Option 2](#option-2-docker-compose-pre-built-image).
 
 - You stay signed in for 30 days per browser, also across restarts. Changing the password signs everyone out.
 - After 10 failed attempts within 5 minutes, further attempts from that address are blocked for the rest of that time. Behind a reverse proxy, all visitors share one address.

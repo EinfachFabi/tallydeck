@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  A self-hosted inbox-zero dashboard for <strong>RSS/Atom news feeds</strong>, <strong>YouTube channels</strong>, <strong>Twitch streams</strong>, and <strong>new anime releases</strong> — featuring a warm Monokai dark theme and full <strong>Docker</strong> support on port <code>5555</code>.
+  A self-hosted inbox-zero dashboard for <strong>RSS/Atom news feeds</strong>, <strong>YouTube channels</strong>, <strong>Twitch streams</strong>, <strong>new anime releases</strong>, and <strong>cinema movies</strong> — featuring a warm Monokai dark theme and full <strong>Docker</strong> support on port <code>5555</code>.
 </p>
 
 <p align="center">
@@ -22,11 +22,12 @@
 - **YouTube Without API Key & RSS Auto-Discovery:** Paste any YouTube channel link (`@handle`, `/channel/UC…`, or video URL) or website/feed URL – TallyDeck resolves the feed automatically and includes a **Hide Shorts** toggle.
 - **Twitch Live Streams Tab (Zero Setup):** Track your favorite Twitch streamers as responsive 16:9 tiles showing live thumbnails, viewer counts, current game/category, and stream uptime – no API key or Twitch account required. Includes search, an **Online only / All channels** toggle, and configurable polling (minimum 15 min).
 - **Anime Overview & Release Schedule (Zero Setup):** Browse new anime episodes in a weekly calendar or list view alongside an **Upcoming Anime** overview – powered by the public AniList API with no API key required. Includes automatic timezone conversion, rating, genre, language & stream filters, detail views with trailers and auto-translated synopses, and configurable polling (30 or 60 min).
+- **Cinema (Zero Setup):** See movies currently in cinemas and upcoming releases, worldwide or for a selected country. Includes search, genre filter, sorting by date, popularity, or rating, detail views with trailers and release dates per country, and a configurable sync interval (1–7 days). No API key required; an optional free TMDB key adds more complete dates for single countries, see [Cinema Data Sources](#cinema-data-sources).
 - **Topics & Tag Grouping:** Organize YouTube channels and RSS feeds by color-coded topics (e.g. *Tech*, *Gaming*, *Homelab*, *News*) with instant topic filters.
 - **Statistics & Weekly Trend:** Tracks total watched/read, weekly progress vs. last week, weekly average, unread count, and an 8-week bar chart.
 - **Customizable Settings Menu:**
   - **Themes & Layout:** Dark/Light mode, 5 color themes (*Monokai*, *Dracula*, *Nord*, *Catppuccin*, *Gruvbox*), and *Comfortable* or *Compact* table view.
-  - **Sync & Inbox Control:** Configurable background sync intervals (feeds, Twitch & Anime), inbox display limits, history retention days, and optional auto-cleanup for old unread items.
+  - **Sync & Inbox Control:** Configurable background sync intervals (feeds, Twitch, Anime & Cinema), inbox display limits, history retention days, and optional auto-cleanup for old unread items.
   - **Backups, OPML & Twitch Import/Export:** Full database JSON backup & restore, separate OPML 2.0 import/export for YouTube and RSS, plus JSON/text import & export for Twitch channels.
 - **Optional Login:** Protect the UI and API with a single password (`AUTH_PASSWORD`).
 - **Multilingual UI:** English (default) and German included.
@@ -101,12 +102,13 @@ Then open **<http://localhost:5555>**.
 | `ANIME_POLL_INTERVAL_MINUTES`  | `60`                     | Default Anime sync interval in minutes (`30` or `60`)     |
 | `TWITCH_CLIENT_ID`             | *(unset)*                | Optional Twitch API client ID; together with the secret, the official Helix API is used instead of the public web endpoint |
 | `TWITCH_CLIENT_SECRET`         | *(unset)*                | Optional Twitch API client secret                         |
+| `TMDB_API_KEY`                 | *(unset)*                | Optional [TMDB](https://www.themoviedb.org/settings/api) key for the Cinema tab; can also be saved in **Settings → API**, see [Cinema Data Sources](#cinema-data-sources) |
 | `LIBRETRANSLATE_URL`           | *(public MyMemory API)*  | Optional self-hosted LibreTranslate URL for anime synopses |
 | `UPDATE_CHECK`                 | `true`                   | `false` disables the check for new versions on GitHub     |
 
 > Intervals saved in the **Settings** menu take precedence over the defaults above.
 
-> **Tip:** Background sync intervals (Feeds: *Off / 5 / 15 / 30 / 60 min*, Twitch: *15 / 30 / 60 / 120 min*, Anime: *30 / 60 min*) and full database backups can be configured directly in the **Settings** menu inside the web UI.
+> **Tip:** Background sync intervals (Feeds: *Off / 5 / 15 / 30 / 60 min*, Twitch: *15 / 30 / 60 / 120 min*, Anime: *30 / 60 min*, Cinema: *1–7 days*) and full database backups can be configured directly in the **Settings** menu inside the web UI.
 
 ### Login (Optional)
 
@@ -124,6 +126,17 @@ With Docker Compose, add `- AUTH_PASSWORD=${AUTH_PASSWORD:-}` under `environment
 - After 10 failed attempts within 5 minutes, further attempts from that address are blocked for the rest of that time. Behind a reverse proxy, all visitors share one address.
 - `/api/health` stays reachable for container health checks but only returns `{"status":"ok"}` without a session.
 - Over plain HTTP the password is sent unencrypted. If TallyDeck is reachable from the internet, put it behind a reverse proxy with HTTPS or a VPN. The proxy should send `X-Forwarded-Proto` and allow large request bodies for restoring backups (up to 100 MB).
+
+### Cinema Data Sources
+
+The Cinema tab works out of the box: release dates come from [Wikidata](https://www.wikidata.org), posters and details from Cinemeta. Dates for single countries are often incomplete there. For better coverage, add a free [TMDB API key](https://www.themoviedb.org/settings/api) in one of two ways:
+
+- **Settings → API:** The key is verified before it is saved. It is stored unencrypted in the SQLite database, but never sent back to the browser and not part of JSON backups.
+- **`TMDB_API_KEY`:** Takes precedence over a saved key and cannot be changed in the web UI.
+
+If TMDB rejects the key, the tab shows a notice and uses Wikidata until the key works again. Nothing is fetched until the Cinema tab has been opened for the first time.
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ### Feeds from Your Home Network
 
@@ -154,12 +167,12 @@ npm start          # Start the production server on http://localhost:5555
 
 ```text
 .github/workflows/ GitHub Actions workflow (tests + multi-arch GHCR Docker publish)
-server/            Fastify API, SQLite repository, RSS/Atom parser, YouTube resolver, Twitch & Anime services, schedulers
+server/            Fastify API, SQLite repository, RSS/Atom parser, YouTube resolver, Twitch, Anime & Cinema services, schedulers
   repository/      Database access, one module per domain (re-exported by repository.ts)
   tests/           node:test unit + API tests with fixtures
 src/               React + Vite + Tailwind CSS frontend (Monokai theme)
-  components/      Sidebar, TopBar, StatsBar, FilterBar, SplitFeedTables, SettingsModal, anime/
-  pages/           DashboardPage (News & YouTube), TwitchPage, AnimePage
+  components/      Sidebar, TopBar, StatsBar, FilterBar, SplitFeedTables, SettingsModal, ApiSettings, SyncButton, anime/, cinema/
+  pages/           DashboardPage (News & YouTube), TwitchPage, AnimePage, CinemaPage
   i18n/            en.json, de.json, I18nContext
   tests/           Vitest frontend tests
   utils/           Formatting helpers, localStorage hook, Monokai topic color palette
@@ -175,7 +188,7 @@ src/               React + Vite + Tailwind CSS frontend (Monokai theme)
 | `POST`   | `/api/auth/login`                                 | `{ password }` – sign in (sets a session cookie)           |
 | `POST`   | `/api/auth/logout`                                | End the current session                                    |
 | `GET`    | `/api/settings`                                   | Get server settings (sync intervals, auto-archive config)  |
-| `PATCH`  | `/api/settings`                                   | Update server settings (`pollIntervalMinutes`, `twitchPollIntervalMinutes`, auto-archive) |
+| `PATCH`  | `/api/settings`                                   | Update server settings (`pollIntervalMinutes`, `twitchPollIntervalMinutes`, `animePollIntervalMinutes`, `cinemaSyncIntervalDays`, auto-archive) |
 | `GET`    | `/api/backup`                                     | Export full JSON backup (feeds, items, Twitch channels, stats, settings) |
 | `POST`   | `/api/backup`                                     | Restore full JSON backup                                   |
 | `GET`    | `/api/feeds?type=youtube\|rss`                    | List subscribed channels or feeds with unread counts       |
@@ -198,4 +211,9 @@ src/               React + Vite + Tailwind CSS frontend (Monokai theme)
 | `POST`   | `/api/twitch/channels/import`                     | `{ content }` – import Twitch channels from JSON or text   |
 | `GET`    | `/api/anime/schedule?start=&end=&force=`          | Weekly airing schedule of new anime episodes (AniList)     |
 | `GET`    | `/api/anime/upcoming?force=`                      | Upcoming anime releases (AniList)                          |
+| `GET`    | `/api/cinema?region=&force=`                      | Movies in cinemas and upcoming; `region` is a two-letter country code, empty = worldwide |
+| `GET`    | `/api/cinema/movies/:id`                          | Movie details, trailer, and release dates per country      |
+| `GET`    | `/api/cinema/config`                              | Active data source, where the TMDB key comes from, and whether TMDB rejected it (never the key itself) |
+| `PUT`    | `/api/cinema/tmdb-key`                            | `{ key }` – verify and save a TMDB key                     |
+| `DELETE` | `/api/cinema/tmdb-key`                            | Remove the saved TMDB key                                  |
 | `POST`   | `/api/anime/translate`                            | `{ mediaId, lang, text }` – translate anime synopsis       |
